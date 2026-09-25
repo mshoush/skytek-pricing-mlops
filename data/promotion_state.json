@@ -1,1 +1,9 @@
-{"mae": 28.991570920076185}
+{
+  "version": 1,
+  "mae": 28.991570920076185,
+  "previous_mae": null,
+  "improvement_pct": null,
+  "promoted_at": "2026-09-25T13:23:47.253675+00:00",
+  "model_name": "skytek_pricing",
+  "alias": "production"
+}

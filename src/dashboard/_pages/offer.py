@@ -425,42 +425,55 @@ def _render_comparison_chart(totals: dict) -> None:
         (totals["target_low"] + totals["target_high"]) / 2,
         totals["offer_total"],
     ]
-    # horizontal error bar for the target range
-    err_x = [0, 0, 0, 0, 0,
-             (totals["target_high"] - totals["target_low"]) / 2,
-             0]
     colors = [
         "#9ec9e2", "#7fb3d5", "#c0c0c0",
         "#2f7db8", "#1f5f96",
         "#f0ad4e",
         "#d9534f" if totals["verdict"] in ("reject", "grade_mix") else "#5cb85c",
     ]
+    err_x = [
+        0, 0, 0, 0, 0,
+        (totals["target_high"] - totals["target_low"]) / 2,
+        0,
+    ]
 
     fig = go.Figure(go.Bar(
         x=values, y=labels, orientation="h",
         marker_color=colors,
-        error_x={"type": "data", "array": err_x, "visible": True,
-                     "color": "rgba(0,0,0,0.4)"},
+        error_x=dict(type="data", array=err_x, visible=True,
+                     color="rgba(0,0,0,0.4)"),
         text=[_fmt_eur(v) for v in values],
         textposition="outside",
     ))
-    fig.add_vline(
-        x=totals["target_low"], line_dash="dot", line_color="#888",
-        annotation_text="target low", annotation_position="bottom",
-    )
-    fig.add_vline(
-        x=totals["accept_floor"], line_dash="dot", line_color="#b85c00",
-        annotation_text="accept floor", annotation_position="bottom",
-    )
-    fig.add_vline(
-        x=totals["walk_away"], line_dash="dot", line_color="#c00",
-        annotation_text="walk-away", annotation_position="top",
-    )
+
+    # Threshold lines. We draw our own pill annotations at the TOP of the
+    # plot area so nothing collides with x-axis ticks.
+    thresholds = [
+        (totals["walk_away"],    "#c0392b", "walk-away",    0.98),
+        (totals["accept_floor"], "#b85c00", "accept floor", 0.90),
+        (totals["target_low"],   "#7f7f7f", "target low",   0.82),
+    ]
+    for x, color, label, y_pos in thresholds:
+        fig.add_vline(x=x, line_dash="dot", line_color=color, line_width=1.5)
+        fig.add_annotation(
+            x=x, y=y_pos, yref="paper",
+            text=f"<b>{label}</b>  {_fmt_eur(x)}",
+            showarrow=False,
+            xanchor="center",
+            yanchor="bottom",
+            font=dict(color=color, size=11),
+            bgcolor="rgba(255,255,255,0.95)",
+            bordercolor=color, borderwidth=1, borderpad=4,
+        )
+
+    max_val = max(values)
     fig.update_layout(
-        height=380,
+        height=460,
         xaxis_title="EUR",
-        margin={"r": 120, "l": 180},
+        xaxis_range=[0, max_val * 1.28],
+        margin=dict(r=140, l=180, t=140, b=60),
         showlegend=False,
+        bargap=0.25,
     )
     st.plotly_chart(fig, use_container_width=True)
 

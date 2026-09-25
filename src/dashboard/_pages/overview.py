@@ -12,11 +12,27 @@ def render() -> None:
     c1, c2, c3, c4 = st.columns(4)
     if health:
         c1.metric("API", health.get("status", "?").upper())
-        c2.metric("Model loaded", "yes" if health.get("model_loaded") else "no")
-        c3.metric("Model version", health.get("model_version", "—"))
-        c4.metric("Alias", health.get("alias", "—"))
+        c2.metric(
+            "Model loaded",
+            "yes" if health.get("model_loaded") else "no",
+        )
+        c3.metric(
+            "Models in production",
+            health.get("n_models", 0),
+            help="Number of segment models held in memory by the API. "
+                 "This is a routing-table ensemble, not a single model.",
+        )
+        c4.metric(
+            "Routing table",
+            f"v{health['model_version']}" if health.get("model_version") is not None
+            else "—",
+            help="Bundle version — bumped once per successful retraining-and-"
+                 "promotion cycle. All segment models are replaced atomically.",
+        )
     else:
         st.error("API `/health` unreachable — is the stack up?")
+
+
 
     with st.expander("Raw /health"):
         st.json(health or {"error": "unreachable"})
