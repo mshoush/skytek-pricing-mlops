@@ -34,7 +34,8 @@ def generate(n_months: int = 32, start: str = "2024-01-01", seed: int = 42) -> p
         weights = np.linspace(0.7, 1.3, len(months))
         weights /= weights.sum()
         sale_months = rng.choice(months, size=n, p=weights)
-        for sm in sale_months:
+        for sm_np in sale_months:
+            sm = pd.Timestamp(sm_np)
             grade = rng.choice(list(GRADES), p=[0.25, 0.5, 0.25])
             storage = rng.choice(list(STORAGE), p=[0.5, 0.35, 0.15])
             channel = rng.choice(list(CHANNEL), p=[0.6, 0.4])

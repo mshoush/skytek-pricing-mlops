@@ -121,6 +121,11 @@ def create_app() -> FastAPI:
         ]
         return "\n".join(lines) + "\n"
 
+    @app.post("/predict/batch", response_model=list[PredictResponse])
+    def predict_batch(reqs: list[PredictRequest]) -> list[PredictResponse]:
+        """Batch variant of /predict — one HTTP round-trip for many rows."""
+        return [_to_response(r) for r in reqs]
+
     @app.post("/forecast", response_model=list[PredictResponse])
     def forecast(req: ForecastRequest) -> list[PredictResponse]:
         fc = config.pipeline()["forecast"]
