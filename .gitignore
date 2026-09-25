@@ -1,0 +1,52 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.so
+
+# ---- Environment ----
+.env
+.env.*
+!.env.example
+
+# ---- Data (keep structure, ignore contents) ----
+data/raw/*
+data/interim/*
+data/processed/*
+data/windows/*
+!data/raw/.gitkeep
+!data/interim/.gitkeep
+!data/processed/.gitkeep
+!data/windows/.gitkeep
+
+# ---- Models & reports ----
+models/*
+!models/.gitkeep
+reports/*
+!reports/.gitkeep
+
+# ---- MLflow local ----
+mlruns/
+mlartifacts/
+
+# ---- Notebooks & IDE ----
+.ipynb_checkpoints/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# ---- Docker ----
+*.pid
+
+# ---- Logs ----
+*.log
+logs/

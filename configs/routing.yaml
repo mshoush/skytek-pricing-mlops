@@ -1,0 +1,11 @@
+tolerance_pct: 5.0
+family_priority:           # simplest first
+  - ridge
+  - linear
+  - lightgbm
+  - xgboost
+  - catboost
+
+min_segment_rows: 500
+fallback_population: AllGen
+fallback_channel: Combined

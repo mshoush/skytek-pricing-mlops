@@ -1,0 +1,12 @@
+data:
+  warning: 0.10
+  critical: 0.25
+prediction:
+  ks_pvalue_warning: 0.05
+  ks_pvalue_critical: 0.01
+concept:
+  rmse_delta_warning_pct: 20.0
+  rmse_delta_critical_pct: 50.0
+quality:
+  null_delta_warning: 0.05
+  null_delta_critical: 0.15

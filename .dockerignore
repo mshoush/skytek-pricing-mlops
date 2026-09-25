@@ -1,0 +1,33 @@
+.git
+.gitignore
+.github
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+
+# Data & artifacts — rebuilt inside images or mounted at runtime
+data/
+models/
+reports/
+mlruns/
+mlartifacts/
+
+# Local env & IDE
+.env
+.env.*
+.vscode
+.idea
+*.swp
+.DS_Store
+
+# Docs & CI
+*.md
+!README.md
+docs/

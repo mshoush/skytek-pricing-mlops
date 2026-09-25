@@ -1,0 +1,18 @@
+offer:
+  customer: Neptune
+  generation: 11
+  storage_gb: 128
+  customer_type: B2B
+  delivery_month: "2026-10-01"
+  offered_total_eur: 370000
+  lines:
+    - {grade: "Grade A", qty: 100}
+    - {grade: "Grade B", qty: 300}
+    - {grade: "Grade C", qty: 600}
+  decision_rules:
+    accept_if_delta_pct_above: 5.0       # offer above review-adjusted fair value
+    counter_if_delta_pct_above: -5.0     # within 5% below → counter
+    reject_if_delta_pct_below: -5.0
+    counter_low_pct: 0.99
+    counter_high_pct: 1.00
+    walk_away_below_pct: 0.965

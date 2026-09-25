@@ -1,0 +1,23 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: skytek
+    folder: Skytek
+    interval: 1m
+    rules:
+      - uid: drift-critical
+        title: Combined drift is critical
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model:
+              expr: model_drift_combined{signal="overall",severity="critical"}
+              instant: true
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Retrain needed — drift critical"

@@ -1,0 +1,15 @@
+groups:
+  - name: skytek
+    rules:
+      - alert: HighDriftScore
+        expr: model_drift_combined{signal="overall"} > 0.25
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Overall drift is critical"
+      - alert: HighApiErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.05
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "API 5xx rate above 5%"

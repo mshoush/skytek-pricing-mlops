@@ -1,0 +1,83 @@
+[project]
+name = "skytek-pricing-mlops"
+version = "0.1.0"
+description = "End-to-end MLOps for Skytek Edge price forecasting and offer evaluation."
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+
+dependencies = [
+    "numpy>=1.24,<2.0",
+    "pandas>=2.0",
+    "scikit-learn>=1.3,<1.6",
+    "scipy>=1.10",
+    "pyyaml>=6.0",
+    "joblib>=1.3",
+    "mlflow>=2.10,<3.0",
+    "pyarrow>=14.0",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "pydantic>=2.0",
+    "requests>=2.31",
+    "prometheus-client>=0.19",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+boosting = ["xgboost>=2.0", "lightgbm>=4.0", "catboost>=1.2"]
+tuning = ["optuna>=3.5"]
+dashboard = ["streamlit>=1.30", "plotly>=5.0"]
+drift = ["evidently>=0.6"]
+orchestration = ["apache-airflow>=2.9"]
+api = ["fastapi>=0.110", "uvicorn[standard]>=0.27", "prometheus-client>=0.19"]
+dev = ["pytest>=7.0", "pytest-cov>=5.0", "ruff>=0.6,<0.7", "httpx>=0.27"]
+
+# -----------------------------------------------------------------------------
+# uv dependency groups (PEP 735). `uv sync --group <name>` installs these.
+# `uv sync` (no args) installs the base deps + groups listed in
+# `[tool.uv] default-groups`.
+# -----------------------------------------------------------------------------
+[dependency-groups]
+local = [
+    "pytest>=7.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.6,<0.7",
+    "httpx>=0.27",
+    "xgboost>=2.0",
+    "lightgbm>=4.0",
+    "catboost>=1.2",
+    "optuna>=3.5",
+    "streamlit>=1.30",
+    "plotly>=5.0",
+    "evidently>=0.6",
+]
+
+[tool.uv]
+package = true
+default-groups = ["local"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src", "pipelines", "dags"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = [".venv", "mlruns", "reports", "data", "models", "__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "C4", "SIM"]
+ignore = ["E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B", "SIM"]
+"scripts/*" = ["E402"]
+"dags/*" = ["E402"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["slow: marks tests that train models"]

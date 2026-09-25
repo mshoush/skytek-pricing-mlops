@@ -1,0 +1,56 @@
+dataset:
+  name: skytek_edge
+  source: data/raw/dataset2026.parquet
+
+time:
+  sale_date: sale_date
+  release_date: release_date
+  last_observed_month: "2026-08-30"
+  forecast_month: "2026-10-01"
+  horizon_months: 2
+
+target:
+  name: total_price
+  transform: log
+  units: EUR
+
+segment_keys:
+  - generation
+  - grade
+  - storage_gb
+  - customer_type
+
+features:
+  numerical:
+    - storage_gb
+    - months_on_market
+    - age_at_sale_days
+  categorical:
+    - generation
+    - grade
+    - customer_type
+  temporal:
+    - month_sin
+    - month_cos
+    - quarter
+  rolling:
+    - recent_price_30d
+    - recent_volume_30d
+
+# Contract enforced by `src/preprocessing/clean.py::_validate_contract` *after*
+# schema normalisation (i.e. once `appearance` has been renamed to `grade` and
+# `generation` / `storage_gb` have been parsed out of `product_name`).
+contract:
+  required_columns:
+    - product_name
+    - sale_date
+    - release_date
+    - total_price
+    - customer_type
+    - generation
+    - grade
+    - storage_gb
+  non_negative: [total_price, storage_gb]
+  allowed_values:
+    grade: ["Grade A", "Grade B", "Grade C"]
+    customer_type: ["B2B", "B2C"]
