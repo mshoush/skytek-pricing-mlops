@@ -3,7 +3,7 @@
   "mae": 28.991570920076185,
   "previous_mae": null,
   "improvement_pct": null,
-  "promoted_at": "2026-09-25T13:23:47.253675+00:00",
+  "promoted_at": "2026-09-25T15:16:13.210212+00:00",
   "model_name": "skytek_pricing",
   "alias": "production"
 }

@@ -71,27 +71,36 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health():
+        import json
+
         svc = get_service()
         models = getattr(svc, "models", {}) or {}
+
         version = None
         alias = None
+        mae = None
+        promoted_at = None
+
         try:
-            import mlflow
-            client = mlflow.tracking.MlflowClient()
-            alias = "production"
-            try:
-                mv = client.get_model_version_by_alias("skytek_pricing", "production")
-                version = mv.version
-            except Exception:
-                version = None
+            from src import storage
+            state_path = storage.path("promotion_state.json")
+            if state_path.exists():
+                state = json.loads(state_path.read_text())
+                version = state.get("version")
+                alias = state.get("alias", "production")
+                mae = state.get("mae")
+                promoted_at = state.get("promoted_at")
         except Exception:
             pass
+
         return {
             "status": "ok",
             "model_loaded": len(models) > 0,
             "model_name": "skytek_pricing",
             "model_version": version,
-            "alias": alias if version else None,
+            "alias": alias,
+            "mae": mae,
+            "promoted_at": promoted_at,
             "n_models": len(models),
             "n_routes": len(svc.routing),
             "n_q_hat": len(svc.q_hat),

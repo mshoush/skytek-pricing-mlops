@@ -15,7 +15,7 @@ need:
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from src import config, storage
 
@@ -46,7 +46,8 @@ def run() -> None:
         print(f"[promote] current={current_mae:.2f} prev={prev_mae:.2f} "
               f"improvement={improvement_pct:.2f}% threshold={threshold}%")
     else:
-        print(f"[promote] first promotion; current mae={current_mae:.2f}")
+        promote = True
+        # print(f"[promote] first promotion; current mae={current_mae:.2f}")
 
     if promote:
         new_state = {
@@ -54,7 +55,7 @@ def run() -> None:
             "mae":              current_mae,
             "previous_mae":     prev_mae,
             "improvement_pct":  improvement_pct,
-            "promoted_at":      datetime.now(timezone.utc).isoformat(),
+            "promoted_at":      datetime.now(UTC).isoformat(),
             "model_name":       "skytek_pricing",
             "alias":            "production",
         }
