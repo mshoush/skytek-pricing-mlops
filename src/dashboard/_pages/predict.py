@@ -7,9 +7,7 @@ from io import StringIO
 import pandas as pd
 import requests
 import streamlit as st
-
-from lib import API_URL, api_post, TIMEOUT
-
+from lib import API_URL, TIMEOUT, api_post
 
 SAMPLE_CSV = """generation,storage_gb,grade,customer_type,month
 11,128,Grade B,B2B,2026-10-01

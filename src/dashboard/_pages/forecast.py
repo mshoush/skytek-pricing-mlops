@@ -12,8 +12,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-
-from lib import DATA_ROOT, api_post, load_dataframe
+from lib import DATA_ROOT, load_dataframe
 
 
 def _fetch_forecast(month: str) -> pd.DataFrame | None:
@@ -48,7 +47,7 @@ def _fetch_forecast(month: str) -> pd.DataFrame | None:
                 "population": res["model"]["population"],
                 "flagged": res.get("flagged_for_review", False),
             }
-            for p, res in zip(payloads, r.json())
+            for p, res in zip(payloads, r.json(), strict=False)
         ])
     except Exception as e:
         st.error(f"Forecast failed: {e}")
@@ -201,21 +200,21 @@ def render() -> None:
         fig.add_trace(go.Bar(
             x=chart_df["label"], y=chart_df["predicted"],
             name="October forecast", marker_color="#2f7db8",
-            error_y=dict(
-                type="data",
-                symmetric=False,
-                array=(chart_df["hi"] - chart_df["predicted"]).tolist(),
-                arrayminus=(chart_df["predicted"] - chart_df["lo"]).tolist(),
-                visible=True, color="rgba(0,0,0,0.3)",
-            ),
+            error_y={
+                "type": "data",
+                "symmetric": False,
+                "array": (chart_df["hi"] - chart_df["predicted"]).tolist(),
+                "arrayminus": (chart_df["predicted"] - chart_df["lo"]).tolist(),
+                "visible": True, "color": "rgba(0,0,0,0.3)",
+            },
         ))
         fig.update_layout(
             barmode="group",
             xaxis_tickangle=-45,
             height=520,
             yaxis_title="Price (€)",
-            legend=dict(orientation="h", y=-0.35),
-            margin=dict(b=180),
+            legend={"orientation": "h", "y": -0.35},
+            margin={"b": 180},
         )
         st.plotly_chart(fig, use_container_width=True)
 

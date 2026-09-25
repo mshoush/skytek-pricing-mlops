@@ -24,7 +24,6 @@
 from __future__ import annotations
 
 import streamlit as st
-
 from _pages import (
     data_explorer,
     drift,
