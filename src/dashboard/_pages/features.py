@@ -1,10 +1,7 @@
 """Feature analysis."""
-from pathlib import Path
 
-import pandas as pd
 import plotly.express as px
 import streamlit as st
-
 from lib import DATA_ROOT, load_dataframe
 
 

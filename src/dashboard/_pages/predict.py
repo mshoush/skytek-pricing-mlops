@@ -2,7 +2,6 @@
 from datetime import date
 
 import streamlit as st
-
 from lib import api_post
 
 

@@ -102,8 +102,8 @@ class Service:
                   ["total_price"]
                   .agg(["mean", "size"])
         )
-        for (gen, grade, storage, cust), row in grp.iterrows():
-            self.recent_stats[(str(gen), grade, str(storage), cust)] = (
+        for (gen, grade, storage_gb, cust), row in grp.iterrows():
+            self.recent_stats[(str(gen), grade, str(storage_gb), cust)] = (
                 float(row["mean"]), float(row["size"])
             )
 

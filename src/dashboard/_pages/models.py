@@ -1,8 +1,7 @@
 """Models and routing."""
 import pandas as pd
 import streamlit as st
-
-from lib import api_get, MODELS_ROOT
+from lib import MODELS_ROOT, api_get
 
 
 def render() -> None:

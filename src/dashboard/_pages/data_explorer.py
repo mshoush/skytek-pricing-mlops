@@ -2,7 +2,6 @@
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-
 from lib import DATA_ROOT, find_data_files, load_dataframe
 
 
