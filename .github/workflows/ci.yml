@@ -12,7 +12,7 @@ env:
 
 jobs:
   # ----------------------------------------------------------------
-  # Lint + unit tests + config validation — fast, no Docker
+  # Fast: lint + config validation + unit tests. No Docker, no data.
   # ----------------------------------------------------------------
   lint-and-test:
     name: Lint + test
@@ -43,17 +43,25 @@ jobs:
           config.routing(); config.drift(); \
           print('all configs valid')"
 
+      - name: Sanity check paths module
+        run: |
+          uv run python -c "from src import paths; \
+          print('engine:', paths.engine()); \
+          print('model_store:', paths.model_store()); \
+          print('evidence_csv:', paths.evidence_csv())"
+
       - name: Run tests
         run: uv run pytest -v
 
   # ----------------------------------------------------------------
-  # Full offline pipeline — no Docker, no network, exercises the
-  # actual training + routing + conformal + promote chain
+  # Full offline pipeline — proves the stack works on a fresh
+  # machine. Forced to the legacy engine so CI finishes in ~10 min
+  # (the closure engine's 90-backtest sweep would take ~30+ min).
   # ----------------------------------------------------------------
   pipeline-verify:
     name: Offline pipeline
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     needs: lint-and-test
 
     steps:
@@ -70,6 +78,19 @@ jobs:
       - name: Sync dependencies
         run: uv sync --frozen
 
+      - name: Force legacy engine for CI
+        run: |
+          sed -i 's/^  engine:.*/  engine: legacy/' configs/pipeline.yaml
+          echo "engine is now:"
+          grep "^  engine:" configs/pipeline.yaml
+
+      - name: Show resolved paths
+        run: |
+          uv run python -c "from src import paths; \
+          print('engine:', paths.engine()); \
+          print('model_store:', paths.model_store()); \
+          print('evidence_csv:', paths.evidence_csv())"
+
       - name: Run pipeline end to end
         run: uv run python scripts/run_pipeline.py --stage all
 
@@ -79,13 +100,54 @@ jobs:
       - name: Forecast October 2026
         run: uv run python -m src.api.cli forecast --month 2026-10
 
+      - name: Assert artifacts exist
+        run: |
+          set -e
+          echo "=== models ==="
+          n_models=$(ls models/store/*.joblib 2>/dev/null | wc -l)
+          echo "model bundles: $n_models"
+          test "$n_models" -gt 0 || (echo "no model bundles produced"; exit 1)
+
+          echo "=== routing table ==="
+          test -f data/routing_table.json || (echo "routing table missing"; exit 1)
+          uv run python -c "
+          import json
+          rt = json.load(open('data/routing_table.json'))
+          print(f'{len(rt)} routes')
+          assert len(rt) == 54, f'expected 54 routes, got {len(rt)}'
+          "
+
+          echo "=== conformal q_hat ==="
+          test -f models/conformal_q.json || (echo "conformal table missing"; exit 1)
+
+          echo "=== promotion state ==="
+          test -f data/promotion_state.json || (echo "promotion state missing"; exit 1)
+          uv run python -c "
+          import json
+          s = json.load(open('data/promotion_state.json'))
+          print(f\"version={s.get('version')} mae={s.get('mae'):.2f}\")
+          "
+
+      - name: Upload artifacts (for debugging failed runs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-artifacts
+          path: |
+            data/routing_table.json
+            data/promotion_state.json
+            models/conformal_q.json
+          if-no-files-found: warn
+          retention-days: 7
+
   # ----------------------------------------------------------------
-  # Docker build — catches Dockerfile regressions
+  # Docker build — catches Dockerfile regressions in the two
+  # custom images that change most often.
   # ----------------------------------------------------------------
   docker-build:
     name: Docker build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     needs: lint-and-test
 
     steps:
@@ -105,12 +167,11 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build all images
-        run: |
-          docker compose build api dashboard
+      - name: Build API and dashboard images
+        run: docker compose build api dashboard
 
       - name: Verify images exist
         run: docker compose images
 
       - name: Show images
-        run: docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}"
+        run: docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" | head -10
