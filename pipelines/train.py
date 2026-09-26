@@ -66,9 +66,16 @@ def _configure_mlflow() -> None:
 
 
 def run() -> None:
+    cfg = config.pipeline()
+    engine = cfg.get("training", {}).get("engine", "legacy")
+    if engine == "closure":
+        from pipelines.train_v2 import run as run_v2
+        print("[train] dispatching to v2 (closure engine)")
+        return run_v2()
+
     df = storage.read_parquet("processed", "features.parquet")
     schema = config.schema()["features"]
-    numerical = schema["numerical"] + schema.get("rolling", [])
+    numerical = schema["numerical"] + schema.get("temporal", []) + schema.get("rolling", [])
     categorical = schema["categorical"]
     cfg = config.pipeline()
     bt = cfg["training"]["backtest"]

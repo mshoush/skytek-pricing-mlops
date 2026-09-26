@@ -46,6 +46,8 @@ class Service:
         self.numerical: list[str] = []
         self.categorical: list[str] = []
         self.recent_stats: dict[tuple[str, str, str, str], tuple[float, float]] = {}
+        self.segment_features: dict[tuple[str, str, str, str], dict[str, float]] = {}
+        self.reference_last_date: pd.Timestamp | None = None
         self.reference_median: float = 0.0
         self._loaded = False
 
@@ -56,24 +58,48 @@ class Service:
         self._load_models()
         self._load_reference()
         self._build_recent_stats()
+        self._build_segment_features()
         s = config.schema()["features"]
-        self.numerical = s["numerical"] + s.get("rolling", [])
+        self.numerical = (s["numerical"]
+                          + s.get("temporal", [])
+                          + s.get("rolling", []))
         self.categorical = s["categorical"]
         self._loaded = True
 
     def _load_models(self) -> None:
-        store = MODELS_DIR / "store"
+        """Load model files from either store.
+
+        v2 store (`store_v2/`) holds bundle dicts with a `family` key.
+        v1 store (`store/`) holds raw sklearn Pipelines.
+
+        Both can coexist: we load whichever directory exists, preferring
+        v2 when both are present.
+        """
+        v2 = MODELS_DIR / "store_v2"
+        v1 = MODELS_DIR / "store"
+
+        store = v2 if v2.exists() and any(v2.glob("*.joblib")) else v1
         if not store.exists():
             return
+        self._loaded_store = str(store)
+
         for f in store.glob("*.joblib"):
             stem = f.stem
             try:
                 pop, chan, fam = stem.split("__")
             except ValueError:
                 continue
-            bundle = joblib.load(f)
-            self.models[(pop, chan, fam)] = bundle["model"]
-            self.smearing[(pop, chan, fam)] = bundle.get("smearing", 1.0)
+            obj = joblib.load(f)
+            if isinstance(obj, dict) and "family" in obj:
+                # v2 bundle
+                self.models[(pop, chan, fam)] = obj
+                self.smearing[(pop, chan, fam)] = float(obj.get("smearing", 1.0))
+            elif hasattr(obj, "predict"):
+                # v1 sklearn Pipeline
+                self.models[(pop, chan, fam)] = obj
+                self.smearing[(pop, chan, fam)] = 1.0
+            else:
+                continue
 
     def _load_reference(self) -> None:
         p = storage.path("processed", "features.parquet")
@@ -108,6 +134,31 @@ class Service:
             )
 
     # ---- inference ---------------------------------------------------------
+
+    def _build_segment_features(self) -> None:
+        """Precompute per-segment seg_roll_3m_median + seg_slope_6m.
+
+        Uses the last row of each segment in the reference frame. Those
+        columns are already computed leakage-safe in features.parquet.
+        """
+        if self.reference_frame is None or self.reference_frame.empty:
+            self.segment_features = {}
+            return
+        r = self.reference_frame.sort_values("sale_date")
+        last = r.groupby(
+            ["generation", "grade", "storage_gb", "customer_type"],
+            observed=True, dropna=False,
+        ).tail(1)
+        self.segment_features = {}
+        for _, row in last.iterrows():
+            key = (str(row["generation"]), str(row["grade"]),
+                   str(row["storage_gb"]), str(row["customer_type"]))
+            self.segment_features[key] = {
+                "seg_roll_3m_median": float(row.get("seg_roll_3m_median") or 0.0),
+                "seg_slope_6m": float(row.get("seg_slope_6m") or 0.0),
+            }
+        self.reference_last_date = pd.Timestamp(r["sale_date"].max())
+
     def _feature_row(self, generation: int, storage_gb: int, grade: str,
                      customer_type: str, month: pd.Timestamp) -> pd.DataFrame:
         # derive age from release date for the generation
@@ -132,6 +183,14 @@ class Service:
         recent_price, recent_vol = self._recent_stats(generation, grade, storage_gb, customer_type)
         row["recent_price_30d"] = recent_price
         row["recent_volume_30d"] = recent_vol
+
+        # --- segment-level features (from the reference frame) ---
+        seg_key = (str(generation), str(grade), str(storage_gb), str(customer_type))
+        seg = self.segment_features.get(seg_key, {})
+        row["seg_roll_3m_median"] = float(
+            seg.get("seg_roll_3m_median", recent_price or 300.0)
+        )
+        row["seg_slope_6m"] = float(seg.get("seg_slope_6m", 0.0))
         df = pd.DataFrame([row])
         for c in self.categorical:
             df[c] = df[c].astype("category")
@@ -161,8 +220,21 @@ class Service:
         model = self.models[key]
         smear = self.smearing.get(key, 1.0)
         x = self._feature_row(generation, storage_gb, grade, customer_type, month)
-        pred_log = float(model.predict(x[self.numerical + self.categorical])[0])
-        price = float(np.exp(pred_log) * smear)
+
+        if isinstance(model, dict) and "family" in model:
+            # v2 bundle → use the predictor module
+            from src.api.predictor import bundle_predict
+            row = x.iloc[0].to_dict()
+            # rebind generation/grade/customer_type keys to their raw values
+            row["generation"]    = generation
+            row["grade"]         = grade
+            row["customer_type"] = customer_type
+            row["storage_gb"]    = storage_gb
+            price = float(bundle_predict(model, row))
+        else:
+            # v1 sklearn Pipeline
+            pred_log = float(model.predict(x[self.numerical + self.categorical])[0])
+            price = float(np.exp(pred_log) * smear)
 
         q = conformal.lookup(self.q_hat, generation, grade, storage_gb, customer_type)
         lo = max(price - q, 1.0)

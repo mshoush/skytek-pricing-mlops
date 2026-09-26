@@ -36,6 +36,8 @@ features:
   rolling:
     - recent_price_30d
     - recent_volume_30d
+    - seg_roll_3m_median
+    - seg_slope_6m
 
 # Contract enforced by `src/preprocessing/clean.py::_validate_contract` *after*
 # schema normalisation (i.e. once `appearance` has been renamed to `grade` and

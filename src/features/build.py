@@ -15,19 +15,55 @@ from src import storage
 SEG = ["generation", "grade", "storage_gb", "customer_type"]
 
 
-def _shifted_rolling(
-    s: pd.Series,
-    window: int,
-    min_periods: int,
-    how: str,
-) -> pd.Series:
-    """
-    Leakage-safe rolling aggregate: drop the current row (shift(1)), then roll
-    a window of `window` observations, requiring at least `min_periods`.
-    Returns a Series aligned to `s.index`.
-    """
+def _shifted_rolling(s, window, min_periods, how):
+    """Leakage-safe rolling aggregate on strictly earlier observations."""
     rolled = s.shift(1).rolling(window, min_periods=min_periods)
     return getattr(rolled, how)()
+
+
+def _time_rolling_stat(df, value_col, how, window_days, min_periods):
+    """Time-windowed leakage-safe rolling stat per segment.
+
+    For each row i: use only rows j < i (strictly earlier in time within the
+    segment), then apply a rolling window of `window_days` keyed on sale_date.
+    Returns a Series aligned to df.index.
+    """
+    out = pd.Series(index=df.index, dtype=float)
+    for _, grp in df.groupby(SEG, observed=True, dropna=False):
+        g = grp.sort_values("sale_date")
+        s = g.set_index("sale_date")[value_col].shift(1)
+        rolled = s.rolling(f"{window_days}D", min_periods=min_periods)
+        out.loc[g.index] = getattr(rolled, how)().values
+    return out
+
+
+def _segment_log_slope(df, window_days=180, min_periods=5):
+    """OLS slope of log(price) vs. days over the trailing window, per row.
+
+    Leakage-safe: row i's slope uses only rows strictly earlier than i.
+    Returns a Series aligned to df.index; NaN where fewer than `min_periods`
+    earlier observations exist in the window.
+    """
+    out = pd.Series(index=df.index, dtype=float)
+    for _, grp in df.groupby(SEG, observed=True, dropna=False):
+        g = grp.sort_values("sale_date")
+        times = g["sale_date"].reset_index(drop=True)
+        log_p = np.log(g["total_price"].clip(lower=1.0).values)
+        n = len(g)
+        slopes = np.full(n, np.nan)
+        for i in range(1, n):
+            cutoff = times.iloc[i] - pd.Timedelta(days=window_days)
+            mask = (times.iloc[:i] >= cutoff).values
+            if mask.sum() < min_periods:
+                continue
+            x = (times.iloc[:i][mask] - cutoff).dt.days.values.astype(float)
+            y = log_p[:i][mask]
+            xm, ym = x.mean(), y.mean()
+            denom = ((x - xm) ** 2).sum()
+            if denom > 0:
+                slopes[i] = ((x - xm) * (y - ym)).sum() / denom
+        out.loc[g.index] = slopes
+    return out
 
 
 def build(df: pd.DataFrame) -> pd.DataFrame:
@@ -46,8 +82,6 @@ def build(df: pd.DataFrame) -> pd.DataFrame:
     out["quarter"]   = out["sale_date"].dt.quarter.astype(int)
 
     # --- per-segment rolling features -------------------------------------
-    # `transform` keeps the result aligned to `out`'s RangeIndex, so no
-    # reset_index is needed (and, as it turns out, none is valid here).
     g_price = out.groupby(SEG, dropna=False, observed=True)["total_price"]
 
     out["recent_price_30d"] = g_price.transform(
@@ -58,12 +92,22 @@ def build(df: pd.DataFrame) -> pd.DataFrame:
     )
 
     # --- fallback for rows with no rolling history ------------------------
-    # CatBoost can swallow NaN, but Ridge cannot. Use the segment median for
-    # price and zero for volume.
     seg_median = out.groupby(SEG, dropna=False, observed=True)["total_price"] \
                     .transform("median")
     out["recent_price_30d"]  = out["recent_price_30d"].fillna(seg_median)
     out["recent_volume_30d"] = out["recent_volume_30d"].fillna(0)
+
+    # --- research-methodology features (baselines consume these) ----------
+    out["seg_roll_3m_median"] = _time_rolling_stat(
+        out, value_col="total_price", how="median",
+        window_days=90, min_periods=3,
+    )
+    out["seg_roll_3m_median"] = out["seg_roll_3m_median"].fillna(seg_median)
+
+    out["seg_slope_6m"] = _segment_log_slope(
+        out, window_days=180, min_periods=5,
+    )
+    out["seg_slope_6m"] = out["seg_slope_6m"].fillna(0.0)
 
     # --- categorical typing ----------------------------------------------
     for c in ["generation", "grade", "customer_type"]:

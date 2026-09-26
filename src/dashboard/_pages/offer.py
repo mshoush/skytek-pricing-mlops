@@ -440,8 +440,8 @@
 #     fig = go.Figure(go.Bar(
 #         x=values, y=labels, orientation="h",
 #         marker_color=colors,
-#         error_x=dict(type="data", array=err_x, visible=True,
-#                      color="rgba(0,0,0,0.4)"),
+#         error_x={"type": "data", "array": err_x, "visible": True,
+#                      color="rgba(0,0,0,0.4)"},
 #         text=[_fmt_eur(v) for v in values],
 #         textposition="outside",
 #     ))
@@ -461,7 +461,7 @@
 #             showarrow=False,
 #             xanchor="center",
 #             yanchor="bottom",
-#             font=dict(color=color, size=11),
+#             font={"color": color, "size": 11},
 #             bgcolor="rgba(255,255,255,0.95)",
 #             bordercolor=color, borderwidth=1, borderpad=4,
 #         )
@@ -471,7 +471,7 @@
 #         height=460,
 #         xaxis_title="EUR",
 #         xaxis_range=[0, max_val * 1.28],
-#         margin=dict(r=140, l=180, t=140, b=60),
+#         margin={"r": 140, "l": 180, "t": 140, "b": 60},
 #         showlegend=False,
 #         bargap=0.25,
 #     )
@@ -944,6 +944,8 @@ def analyse(gen: int, storage: int, channel: str, month: str,
             "qty":           g["qty"],
             "family":        res["model"]["family"],
             "population":    res["model"]["population"],
+            "channel_used":  res["model"].get("channel", "—"),
+            "mae":           res["model"].get("mae"),
             "flagged":       flagged,
             "model_unit":    model_unit,
             "model_lo_unit": model_lo_unit,
@@ -1058,12 +1060,18 @@ def _inputs_form() -> dict | None:
         qC = gC.number_input("Grade C qty", 0, 100_000, 600, step=50)
 
         st.markdown("**Offer:**")
-        c5, c6 = st.columns(2)
+        c5, c6, c7 = st.columns(3)
         offer_total = c5.number_input(
             "Offer price (EUR total)", 0.0, 100_000_000.0,
             float(NEPTUNE["offer_total_eur"]), step=1000.0,
         )
-        monthly_decay = c6.number_input(
+        cost_total = c6.number_input(
+            "Cost basis (EUR total)", 0.0, 100_000_000.0,
+            312_092.0, step=1000.0,
+            help="Our total acquisition cost for the units in the offer. "
+                 "Used as the cost-safety floor in the policy engine.",
+        )
+        monthly_decay = c7.number_input(
             "Assumed monthly decay (for the naive baseline)",
             0.0, 0.05, 0.012, step=0.001, format="%.3f",
             help="Fraction of price lost per month. Used only for the "
@@ -1088,6 +1096,7 @@ def _inputs_form() -> dict | None:
         "gen": gen, "storage": int(storage), "channel": channel,
         "month": month.isoformat(), "grades": grades,
         "offer_total": float(offer_total),
+        "cost_total": float(cost_total),
         "monthly_decay": float(monthly_decay),
     }
 
@@ -1186,6 +1195,48 @@ def _render_reference_table(totals: dict) -> None:
     st.dataframe(df, use_container_width=True, hide_index=True)
 
 
+
+def _render_engine_recommendation(df, totals, cost_total_eur):
+    """Render the policy-engine recommendation.
+
+    Wraps src.offer.recommender against the live per-grade predictions.
+    """
+    from src.offer.recommender import (
+        generate_recommendation,
+        render_recommendation,
+    )
+
+    per_grade = pd.DataFrame({
+        "grade":             df["grade"],
+        "qty":               df["qty"].astype(int),
+        "model_point_eur":   df["model_unit"].astype(float),
+        "recent_median_eur": df["recent_90d_median_unit"].astype(float),
+        "status":            df["flagged"].map({True: "Review", False: "OK"}),
+    })
+
+    conformal_lo = float((df["model_lo_unit"] * df["qty"]).sum())
+    conformal_hi = float((df["model_hi_unit"] * df["qty"]).sum())
+
+    rec = generate_recommendation(
+        offer_eur=totals["offer_total"],
+        per_grade=per_grade,
+        cost_total_eur=cost_total_eur,
+        conformal_lo_eur=conformal_lo,
+        conformal_hi_eur=conformal_hi,
+    )
+
+    st.markdown(render_recommendation(rec))
+
+    with st.expander("Engine inputs (debug)", expanded=False):
+        st.json({
+            "offer_eur":        rec["offer_eur"],
+            "cost_total_eur":   rec["cost_total_eur"],
+            "fair_value_eur":   rec["fair_value_eur"],
+            "floor_candidates": rec["floor_candidates"],
+            "decision":         rec["decision"],
+        })
+
+
 def _render_comparison_chart(totals: dict) -> None:
     labels = [
         "Recent 30d mean",
@@ -1220,8 +1271,8 @@ def _render_comparison_chart(totals: dict) -> None:
     fig = go.Figure(go.Bar(
         x=values, y=labels, orientation="h",
         marker_color=colors,
-        error_x=dict(type="data", array=err_x, visible=True,
-                     color="rgba(0,0,0,0.4)"),
+        error_x={"type": "data", "array": err_x, "visible": True,
+         "color": "rgba(0,0,0,0.4)"},
         text=[_fmt_eur(v) for v in values],
         textposition="outside",
     ))
@@ -1241,7 +1292,7 @@ def _render_comparison_chart(totals: dict) -> None:
             showarrow=False,
             xanchor="center",
             yanchor="bottom",
-            font=dict(color=color, size=11),
+            font={"color": color, "size": 11},
             bgcolor="rgba(255,255,255,0.95)",
             bordercolor=color, borderwidth=1, borderpad=4,
         )
@@ -1251,7 +1302,7 @@ def _render_comparison_chart(totals: dict) -> None:
         height=460,
         xaxis_title="EUR",
         xaxis_range=[0, max_val * 1.28],
-        margin=dict(r=140, l=180, t=140, b=60),
+        margin={"r": 140, "l": 180, "t": 140, "b": 60},
         showlegend=False,
         bargap=0.25,
     )
@@ -1300,26 +1351,39 @@ def _render_grade_breakdown(df: pd.DataFrame, totals: dict) -> None:
     with st.expander("Which model served each grade?", expanded=False):
         for _, r in df.iterrows():
             flag = "  🚩 flagged" if r["flagged"] else ""
+            mae = r.get("mae")
+            mae_str = f"  ·  MAE €{mae:.2f}" if mae is not None else ""
+            channel = r.get("channel_used", "—")
+            file_name = f"{r['population']}__{channel}__{r['family']}.joblib"
             st.markdown(
-                f"- **{r['grade']}** → routed to `{r['family']}` "
-                f"(population `{r['population']}`){flag}"
+                f"- **{r['grade']}** → routed to "
+                f"`{file_name}`{mae_str}{flag}"
             )
         st.caption(
-            "The routing table picks the segment model per (population, "
-            "channel) — the same device characteristics always go to the "
-            "same model, but different grades can land on different model "
-            "families."
+            "The file name has three parts: **population** (which generation "
+            "slice the model was trained on), **channel** (B2B / B2C / "
+            "Combined), and **family** (ridge / linear / catboost). Two "
+            "grades can share a family name but load different files if "
+            "their population or channel differs. The router picks the cell "
+            "with the lowest backtested MAE — it doesn't care whether that's "
+            "a segment-specific model or an AllGen fallback. Model files "
+            "live at `models/store/<population>__<channel>__<family>.joblib`."
         )
 
-    view = df[[
+    base_cols = [
         "grade", "qty", "model_unit", "recent_unit",
         "recent_90d_median_unit", "naive_unit", "review_unit",
         "flagged", "family", "population",
-    ]].copy()
+    ]
+    # include channel_used and mae if the API returned them
+    for c in ("channel_used", "mae"):
+        if c in df.columns:
+            base_cols.append(c)
+    view = df[base_cols].copy()
     view["offer_unit"] = totals["offer_per_unit"]
     view["delta_vs_review"] = view["review_unit"] - view["offer_unit"]
 
-    view = view.rename(columns={
+    rename_map = {
         "grade":                  "Grade",
         "qty":                    "Qty",
         "model_unit":             "Model unit",
@@ -1332,7 +1396,10 @@ def _render_grade_breakdown(df: pd.DataFrame, totals: dict) -> None:
         "population":             "Population",
         "offer_unit":             "Offer unit",
         "delta_vs_review":        "Δ vs review",
-    })
+        "channel_used":           "Channel",
+        "mae":                    "Model MAE",
+    }
+    view = view.rename(columns=rename_map)
     st.dataframe(
         view.style.format({
             "Model unit":                "€{:.2f}",
@@ -1342,6 +1409,7 @@ def _render_grade_breakdown(df: pd.DataFrame, totals: dict) -> None:
             "Review-adj unit":           "€{:.2f}",
             "Offer unit":                "€{:.2f}",
             "Δ vs review":               "{:+.2f}",
+            "Model MAE":                 "€{:.2f}",
         }, na_rep="—"),
         use_container_width=True,
     )
@@ -1605,6 +1673,9 @@ def render() -> None:
 
     st.subheader("Comparison")
     _render_comparison_chart(totals)
+
+    st.subheader("Recommendation")
+    _render_engine_recommendation(df, totals, params["cost_total"])
 
     st.subheader("Strategic justifications")
     justified = _render_strategic_checklist(totals)

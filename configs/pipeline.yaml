@@ -1,32 +1,52 @@
 forecast:
   horizon_months: 2
-  target_month: "2026-10-01"
-  generations: [8, 10, 11]
-  grades: ["Grade A", "Grade B", "Grade C"]
-
+  target_month: '2026-10-01'
+  generations:
+  - 8
+  - 10
+  - 11
+  grades:
+  - Grade A
+  - Grade B
+  - Grade C
 training:
+  engine: closure
   populations:
-    AllGen:  {gens: [8, 10, 11], grades: null}
-    Gen8:    {gens: [8],         grades: null}
-    Gen11_B: {gens: [11],        grades: ["Grade B"]}
-  channels: [B2B, B2C, Combined]
+    Gen8:
+      gens:
+      - 8
+    Gen10:
+      gens:
+      - 10
+    Gen11:
+      gens:
+      - 11
+    Gen11_B:
+      gens:
+      - 11
+      grades:
+      - Grade B
+    AllGen: {}
+  channels:
+  - B2B
+  - B2C
+  - Combined
   backtest:
     scheme: rolling_origin
     folds: 4
     horizon_months: 2
     min_train_months: 12
     primary_metric: mae
-
+  tuning:
+    n_trials: 40
 retraining:
   auto_trigger_on_drift: true
   min_improvement_pct: 2.0
   promote_only_if_better: true
-
 conformal:
-  target_coverage: 0.80
+  target_coverage: 0.8
   calibration_months: 3
   half_life_months: 2.0
-
 review:
   flag_if_divergence_from_recent_pct: 15.0
   recent_window_days: 30

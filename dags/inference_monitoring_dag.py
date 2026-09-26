@@ -56,7 +56,7 @@ def _prepare_windows() -> None:
 with DAG(
     "inference_monitoring",
     schedule="0 */6 * * *",
-    start_date=datetime(2026, 1, 1),
+    start_date=datetime(2026, 9, 26),  # pinned near now to suppress backfill
     catchup=False,
     default_args=default_args,
     tags=["skytek", "monitoring"],
@@ -66,7 +66,16 @@ with DAG(
         python_callable=_prepare_windows,
     )
 
-    from scripts.run_detection import main as _run_detection_main
+    def _run_detection_main(**context):
+        """Lazy import — avoids ModuleNotFoundError at DAG parse time.
+
+        Airflow's parser doesn't reliably have /opt/airflow on sys.path,
+        so importing `scripts` at module level fails. We import inside
+        the callable instead, where the task runner's environment is
+        fully set up.
+        """
+        from scripts.run_detection import main as _main
+        return _main()
 
     detect = PythonOperator(
         task_id="run_detection",

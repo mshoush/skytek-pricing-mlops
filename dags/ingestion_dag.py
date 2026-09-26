@@ -12,7 +12,7 @@ default_args = {
 with DAG(
     "ingestion",
     schedule="0 6 * * *",
-    start_date=datetime(2026, 1, 1),
+    start_date=datetime(2026, 9, 26),  # pinned near now to suppress backfill
     catchup=False,
     default_args=default_args,
     tags=["skytek", "ingestion"],

@@ -9,16 +9,21 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-mlops}:${POSTGRES_PASSWORD:-mlops}@postgres:5432/${POSTGRES_DB:-mlops}
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY:-}
+    AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: ${AIRFLOW_TIMEZONE:-Europe/Tallinn}
     AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW__WEBSERVER__SECRET_KEY:-change-me}
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: ${AIRFLOW_TIMEZONE:-Europe/Tallinn}
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
     AIRFLOW__LOGGING__LOGGING_LEVEL: INFO
     PYTHONPATH: /opt/airflow
+    PYTHONUNBUFFERED: "1"
     STORAGE_URI: file:///opt/airflow/data
     MLFLOW_TRACKING_URI: http://mlflow:5000
+    TUNING_HOST_DISPATCH: "false"
     _AIRFLOW_DB_MIGRATE: "true"
     _AIRFLOW_WWW_USER_CREATE: "true"
     _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-admin}
+    TZ: ${TZ:-Europe/Tallinn}
     _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-admin}
   volumes:
     - ./dags:/opt/airflow/dags
@@ -39,6 +44,8 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
+      TZ: ${TZ:-Europe/Tallinn}
+      PGTZ: ${TZ:-Europe/Tallinn}
       POSTGRES_USER: ${POSTGRES_USER:-mlops}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mlops}
       POSTGRES_DB: ${POSTGRES_DB:-mlops}
@@ -79,7 +86,8 @@ services:
       retries: 5
       start_period: 30s
     restart: unless-stopped
-
+    environment:
+      TZ: ${TZ:-Europe/Tallinn}
   airflow:
     <<: *airflow-common
     command: >
@@ -101,13 +109,14 @@ services:
       retries: 5
       start_period: 60s
     restart: unless-stopped
-
+    cpus: 8.0
   api:
     build:
       context: .
       dockerfile: Dockerfile.app
     command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      TZ: ${TZ:-Europe/Tallinn}
       MLFLOW_TRACKING_URI: http://mlflow:5000
       STORAGE_URI: file:///app/data
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -135,11 +144,13 @@ services:
       context: .
       dockerfile: Dockerfile.streamlit
     environment:
+      TZ: ${TZ:-Europe/Tallinn}
       API_URL: http://api:8000
       DATA_ROOT: /app/data
       MODELS_ROOT: /app/models
       REPORTS_ROOT: /app/reports
       CONFIGS_ROOT: /app/configs
+      PYTHONPATH: /app
     volumes:
       - ./data:/app/data:ro
       - ./models:/app/models:ro
@@ -165,13 +176,15 @@ services:
     ports:
       - "9090:9090"
     restart: unless-stopped
-
+    environment:
+      TZ: ${TZ:-Europe/Tallinn}
   pushgateway:
     image: prom/pushgateway:v1.9.0
     ports:
       - "9091:9091"
     restart: unless-stopped
-
+    environment:
+      TZ: ${TZ:-Europe/Tallinn}
   grafana:
     image: grafana/grafana:11.2.0
     environment:

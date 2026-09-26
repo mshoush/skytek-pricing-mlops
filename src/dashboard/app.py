@@ -33,6 +33,7 @@ from _pages import (
     offer,
     overview,
     predict,
+    tuning,
 )
 
 st.set_page_config(page_title="Skytek Pricing", page_icon="✈️", layout="wide")
@@ -46,6 +47,7 @@ PAGES = {
     "📈 Forecast (T1)":  forecast.render,
     "🤝 Offer (T2)":     offer.render,
     "📉 Drift":          drift.render,
+    "⚙️ Tuning":         tuning.render,
 }
 
 choice = st.sidebar.radio("Navigate", list(PAGES.keys()))

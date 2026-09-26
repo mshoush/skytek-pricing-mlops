@@ -130,6 +130,105 @@ def create_app() -> FastAPI:
         ]
         return "\n".join(lines) + "\n"
 
+    @app.get("/tuning-leaderboard")
+    def tuning_leaderboard() -> dict:
+        """Query the MLflow tuning experiment and return a sorted leaderboard.
+
+        Returns each parent study with its winning params and best MAE,
+        sorted ascending by best_value. The winning params are read from
+        the `best_params.json` artifact attached to each parent run.
+        """
+        import json
+        import os
+
+        try:
+            import mlflow
+            from mlflow.tracking import MlflowClient
+        except Exception as e:
+            return {"status": "mlflow_missing", "error": str(e), "rows": []}
+
+        tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "http://mlflow:5000")
+        try:
+            mlflow.set_tracking_uri(tracking_uri)
+            client = MlflowClient()
+        except Exception as e:
+            return {"status": "mlflow_unreachable", "error": str(e), "rows": []}
+
+        # locate the tuning experiment
+        eid = None
+        try:
+            for e in client.search_experiments():
+                if e.name == "skytek_pricing_tuning":
+                    eid = e.experiment_id
+                    break
+        except Exception as e:
+            return {"status": "search_failed", "error": str(e), "rows": []}
+
+        if eid is None:
+            return {"status": "no_experiment", "rows": []}
+
+        try:
+            all_runs = client.search_runs([eid])
+        except Exception as e:
+            return {"status": "search_failed", "error": str(e), "rows": []}
+
+        parents = [r for r in all_runs if not r.data.tags.get("mlflow.parentRunId")]
+
+        rows = []
+        for r in parents:
+            name = r.data.tags.get("mlflow.runName", "?")
+            best_value = r.data.metrics.get("best_value")
+            params: dict = {}
+            try:
+                local = client.download_artifacts(r.info.run_id, "best_params.json")
+                with open(local) as f:
+                    params = json.load(f)
+            except Exception:
+                params = {}
+
+            # parse the run name into population / channel / family
+            # format: tune_{pop}_{chan}_{family}
+            parts = name.split("_", 1)
+            remainder = parts[1] if len(parts) > 1 else name
+            # family is the trailing token; the rest is pop_chan
+            toks = remainder.rsplit("_", 1)
+            pop_chan = toks[0] if len(toks) == 2 else remainder
+            family = toks[1] if len(toks) == 2 else "?"
+
+            rows.append({
+                "run_name":   name,
+                "population": pop_chan,
+                "family":     family,
+                "best_value": best_value,
+                "best_params": params,
+                "run_id":     r.info.run_id,
+                "start_time": r.info.start_time,
+            })
+
+        rows.sort(key=lambda x: x["best_value"] if x["best_value"] is not None
+                              else float("inf"))
+        return {"status": "ok", "rows": rows, "n_runs": len(rows)}
+
+    @app.get("/tuning-status")
+    def tuning_status() -> dict:
+        """Read the tune_v2 checkpoint file and summarise coverage."""
+        import json
+        from pathlib import Path
+        fp = Path("data/processed/v2/tuned_params.json")
+        if not fp.exists():
+            return {"status": "not_run", "combos": 0, "ridges": 0, "catboosts": 0}
+        try:
+            state = json.loads(fp.read_text())
+        except Exception as e:
+            return {"status": "unreadable", "error": str(e)}
+        return {
+            "status":      "ready",
+            "combos":      len(state),
+            "ridges":      sum(1 for v in state.values() if v.get("ridge")),
+            "catboosts":   sum(1 for v in state.values() if v.get("catboost")),
+            "paths":       list(state.keys()),
+        }
+
     @app.post("/predict/batch", response_model=list[PredictResponse])
     def predict_batch(reqs: list[PredictRequest]) -> list[PredictResponse]:
         """Batch variant of /predict — one HTTP round-trip for many rows."""

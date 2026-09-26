@@ -22,3 +22,6 @@ def run() -> None:
     df = storage.read_parquet("raw", "dataset2026.parquet")
     storage.write_csv(df, "raw", "listings_raw.csv")
     print(f"[load] OK wrote data/raw/listings_raw.csv ({len(df)} rows)")
+
+if __name__ == "__main__":
+    run()

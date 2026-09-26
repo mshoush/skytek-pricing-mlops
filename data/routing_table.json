@@ -1,290 +1,434 @@
 {
-  "8|Grade A|64|B2B": {
-    "population": "Gen8",
-    "channel": "B2B",
-    "family": "ridge",
-    "mae": 28.898413102135887,
-    "best_mae": 28.7249656822716,
-    "tolerance_used": 0.05
-  },
-  "8|Grade A|64|B2C": {
-    "population": "AllGen",
-    "channel": "B2C",
-    "family": "lightgbm",
-    "mae": 26.845724290405595,
-    "best_mae": 25.815805352380668,
-    "tolerance_used": 0.05
-  },
   "8|Grade A|128|B2B": {
     "population": "Gen8",
-    "channel": "B2B",
-    "family": "lightgbm",
-    "mae": 22.48424858143483,
-    "best_mae": 22.48424858143483,
+    "channel": "Combined",
+    "family": "ridge",
+    "mae": 10.986944412816191,
+    "best_mae": 10.903600592078687,
     "tolerance_used": 0.05
   },
   "8|Grade A|128|B2C": {
     "population": "Gen8",
-    "channel": "B2C",
-    "family": "xgboost",
-    "mae": 17.20371219377334,
-    "best_mae": 17.20371219377334,
+    "channel": "Combined",
+    "family": "ridge",
+    "mae": 12.025149125915716,
+    "best_mae": 11.907307033763589,
     "tolerance_used": 0.05
   },
   "8|Grade A|256|B2B": {
     "population": "AllGen",
     "channel": "Combined",
-    "family": "lightgbm",
-    "mae": 35.364900558026235,
-    "best_mae": 34.508082682935914,
+    "family": "linear",
+    "mae": 10.187362184970596,
+    "best_mae": 9.854217725481307,
     "tolerance_used": 0.05
   },
   "8|Grade A|256|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "ridge",
+    "mae": 13.790155457007476,
+    "best_mae": 13.40446637579536,
+    "tolerance_used": 0.05
+  },
+  "8|Grade A|512|B2B": {
     "population": "Gen8",
-    "channel": "B2C",
+    "channel": "Combined",
     "family": "catboost",
-    "mae": 24.32361081255222,
-    "best_mae": 24.32361081255222,
+    "mae": 7.476090582601947,
+    "best_mae": 7.476090582601947,
     "tolerance_used": 0.05
   },
-  "8|Grade B|64|B2B": {
-    "population": "Gen8",
+  "8|Grade A|512|B2C": {
+    "population": "AllGen",
     "channel": "Combined",
     "family": "ridge",
-    "mae": 19.905426254726688,
-    "best_mae": 19.135681527223262,
-    "tolerance_used": 0.05
-  },
-  "8|Grade B|64|B2C": {
-    "population": "Gen8",
-    "channel": "Combined",
-    "family": "ridge",
-    "mae": 16.93612290326027,
-    "best_mae": 16.240569909797177,
+    "mae": 22.357580462929377,
+    "best_mae": 21.605280038879958,
     "tolerance_used": 0.05
   },
   "8|Grade B|128|B2B": {
     "population": "AllGen",
-    "channel": "B2B",
-    "family": "lightgbm",
-    "mae": 15.542885339341726,
-    "best_mae": 15.07830755049431,
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 10.777483142309034,
+    "best_mae": 10.34952085198074,
     "tolerance_used": 0.05
   },
   "8|Grade B|128|B2C": {
-    "population": "Gen8",
+    "population": "AllGen",
     "channel": "Combined",
     "family": "ridge",
-    "mae": 9.257077398139584,
-    "best_mae": 8.866697636272635,
+    "mae": 13.935390304718274,
+    "best_mae": 13.9161074826606,
     "tolerance_used": 0.05
   },
   "8|Grade B|256|B2B": {
     "population": "Gen8",
     "channel": "Combined",
     "family": "ridge",
-    "mae": 26.4169539586353,
-    "best_mae": 25.41800205735959,
+    "mae": 14.71822504197775,
+    "best_mae": 14.638739610244084,
     "tolerance_used": 0.05
   },
   "8|Grade B|256|B2C": {
-    "population": "Gen8",
-    "channel": "B2C",
-    "family": "ridge",
-    "mae": 17.58502904248249,
-    "best_mae": 17.37123489827431,
-    "tolerance_used": 0.05
-  },
-  "8|Grade C|64|B2B": {
-    "population": "Gen8",
-    "channel": "B2B",
-    "family": "ridge",
-    "mae": 27.45894820585078,
-    "best_mae": 27.45443347335319,
-    "tolerance_used": 0.05
-  },
-  "8|Grade C|64|B2C": {
-    "population": "Gen8",
+    "population": "AllGen",
     "channel": "Combined",
-    "family": "ridge",
-    "mae": 20.347683596929077,
-    "best_mae": 20.347683596929077,
+    "family": "catboost",
+    "mae": 11.735297329879163,
+    "best_mae": 11.735297329879163,
+    "tolerance_used": 0.05
+  },
+  "8|Grade B|512|B2B": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 15.678389215640646,
+    "best_mae": 15.04161791992188,
+    "tolerance_used": 0.05
+  },
+  "8|Grade B|512|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "catboost",
+    "mae": 14.54804409343465,
+    "best_mae": 14.54804409343465,
     "tolerance_used": 0.05
   },
   "8|Grade C|128|B2B": {
     "population": "AllGen",
-    "channel": "B2B",
-    "family": "lightgbm",
-    "mae": 18.764533637319587,
-    "best_mae": 18.497707916610413,
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 9.152373570022055,
+    "best_mae": 9.152373570022055,
     "tolerance_used": 0.05
   },
   "8|Grade C|128|B2C": {
-    "population": "Gen8",
+    "population": "AllGen",
     "channel": "Combined",
     "family": "ridge",
-    "mae": 10.689320712058006,
-    "best_mae": 10.689320712058006,
+    "mae": 8.283152303868459,
+    "best_mae": 8.084499254620273,
     "tolerance_used": 0.05
   },
   "8|Grade C|256|B2B": {
-    "population": "AllGen",
+    "population": "Gen8",
     "channel": "Combined",
-    "family": "lightgbm",
-    "mae": 23.31849888852384,
-    "best_mae": 23.31849888852384,
+    "family": "ridge",
+    "mae": 10.939771401820405,
+    "best_mae": 10.886839850377768,
     "tolerance_used": 0.05
   },
   "8|Grade C|256|B2C": {
-    "population": "Gen8",
+    "population": "AllGen",
     "channel": "B2C",
+    "family": "catboost",
+    "mae": 11.805821890186095,
+    "best_mae": 11.805821890186095,
+    "tolerance_used": 0.05
+  },
+  "8|Grade C|512|B2B": {
+    "population": "Gen8",
+    "channel": "B2B",
+    "family": "catboost",
+    "mae": 4.414207862176724,
+    "best_mae": 4.414207862176724,
+    "tolerance_used": 0.05
+  },
+  "8|Grade C|512|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
     "family": "ridge",
-    "mae": 12.867506501250425,
-    "best_mae": 12.867506501250425,
+    "mae": 11.717726530763676,
+    "best_mae": 11.717726530763676,
     "tolerance_used": 0.05
   },
   "10|Grade A|128|B2B": {
     "population": "AllGen",
-    "channel": "B2B",
+    "channel": "Combined",
     "family": "ridge",
-    "mae": 60.67079847157847,
-    "best_mae": 59.13241719206761,
+    "mae": 24.818987855790425,
+    "best_mae": 24.34411310414808,
     "tolerance_used": 0.05
   },
   "10|Grade A|128|B2C": {
     "population": "AllGen",
     "channel": "B2C",
-    "family": "lightgbm",
-    "mae": 64.40540846335409,
-    "best_mae": 63.247777653642295,
+    "family": "linear",
+    "mae": 26.40673445861355,
+    "best_mae": 26.156736767520357,
     "tolerance_used": 0.05
   },
   "10|Grade A|256|B2B": {
     "population": "AllGen",
-    "channel": "B2B",
-    "family": "lightgbm",
-    "mae": 34.14231083112411,
-    "best_mae": 33.556215251878065,
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 24.378742948307032,
+    "best_mae": 24.378742948307032,
     "tolerance_used": 0.05
   },
   "10|Grade A|256|B2C": {
     "population": "AllGen",
-    "channel": "B2C",
+    "channel": "Combined",
     "family": "ridge",
-    "mae": 55.04857136830336,
-    "best_mae": 54.96829169619936,
+    "mae": 22.07141072431305,
+    "best_mae": 22.07141072431305,
+    "tolerance_used": 0.05
+  },
+  "10|Grade A|512|B2B": {
+    "population": "AllGen",
+    "channel": "B2B",
+    "family": "ridge",
+    "mae": 32.87897624723353,
+    "best_mae": 32.462804826567655,
+    "tolerance_used": 0.05
+  },
+  "10|Grade A|512|B2C": {
+    "population": "AllGen",
+    "channel": "B2C",
+    "family": "xgboost",
+    "mae": 34.97721923828123,
+    "best_mae": 34.97721923828123,
     "tolerance_used": 0.05
   },
   "10|Grade B|128|B2B": {
     "population": "AllGen",
     "channel": "Combined",
-    "family": "ridge",
-    "mae": 62.99608636719363,
-    "best_mae": 62.99608636719363,
+    "family": "linear",
+    "mae": 20.951452159831817,
+    "best_mae": 20.951452159831817,
     "tolerance_used": 0.05
   },
   "10|Grade B|128|B2C": {
     "population": "AllGen",
-    "channel": "B2C",
-    "family": "lightgbm",
-    "mae": 35.86952856181791,
-    "best_mae": 35.86952856181791,
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 23.712209937586582,
+    "best_mae": 23.712209937586582,
     "tolerance_used": 0.05
   },
   "10|Grade B|256|B2B": {
     "population": "AllGen",
-    "channel": "B2B",
-    "family": "lightgbm",
-    "mae": 34.88860347718068,
-    "best_mae": 34.88860347718068,
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 23.67800959778169,
+    "best_mae": 23.67800959778169,
     "tolerance_used": 0.05
   },
   "10|Grade B|256|B2C": {
     "population": "AllGen",
     "channel": "Combined",
-    "family": "catboost",
-    "mae": 38.97558067054657,
-    "best_mae": 38.97558067054657,
+    "family": "linear",
+    "mae": 31.601135482500517,
+    "best_mae": 31.601135482500517,
+    "tolerance_used": 0.05
+  },
+  "10|Grade B|512|B2B": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 31.826701639060893,
+    "best_mae": 31.826701639060893,
+    "tolerance_used": 0.05
+  },
+  "10|Grade B|512|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 28.545235385176124,
+    "best_mae": 28.545235385176124,
     "tolerance_used": 0.05
   },
   "10|Grade C|128|B2B": {
     "population": "AllGen",
     "channel": "Combined",
     "family": "ridge",
-    "mae": 52.0061216262948,
-    "best_mae": 51.98600291470214,
+    "mae": 18.289812024892303,
+    "best_mae": 18.289812024892303,
     "tolerance_used": 0.05
   },
   "10|Grade C|128|B2C": {
     "population": "AllGen",
-    "channel": "Combined",
-    "family": "ridge",
-    "mae": 47.9150610176397,
-    "best_mae": 47.9150610176397,
+    "channel": "B2C",
+    "family": "linear",
+    "mae": 15.969985704087245,
+    "best_mae": 15.69526139096532,
     "tolerance_used": 0.05
   },
   "10|Grade C|256|B2B": {
     "population": "AllGen",
-    "channel": "B2B",
-    "family": "lightgbm",
-    "mae": 38.71356967378869,
-    "best_mae": 38.07035121424666,
+    "channel": "Combined",
+    "family": "ridge",
+    "mae": 19.40072390506141,
+    "best_mae": 18.751857482910157,
     "tolerance_used": 0.05
   },
   "10|Grade C|256|B2C": {
     "population": "AllGen",
     "channel": "Combined",
-    "family": "lightgbm",
-    "mae": 30.50525420569236,
-    "best_mae": 30.13847480463889,
+    "family": "catboost",
+    "mae": 16.66538821977047,
+    "best_mae": 16.66538821977047,
+    "tolerance_used": 0.05
+  },
+  "10|Grade C|512|B2B": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 23.92098600720236,
+    "best_mae": 23.92098600720236,
+    "tolerance_used": 0.05
+  },
+  "10|Grade C|512|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "ridge",
+    "mae": 31.249520208072312,
+    "best_mae": 31.249520208072312,
     "tolerance_used": 0.05
   },
   "11|Grade A|128|B2B": {
     "population": "AllGen",
     "channel": "Combined",
-    "family": "ridge",
-    "mae": 131.36122761653127,
-    "best_mae": 127.17413867501035,
+    "family": "lightgbm",
+    "mae": 26.728534997162285,
+    "best_mae": 26.728534997162285,
     "tolerance_used": 0.05
   },
   "11|Grade A|128|B2C": {
     "population": "AllGen",
-    "channel": "B2C",
+    "channel": "Combined",
+    "family": "xgboost",
+    "mae": 27.78846740722657,
+    "best_mae": 27.78846740722657,
+    "tolerance_used": 0.05
+  },
+  "11|Grade A|256|B2B": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 43.79159826013184,
+    "best_mae": 43.79159826013184,
+    "tolerance_used": 0.05
+  },
+  "11|Grade A|256|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "ridge",
+    "mae": 61.7169652380303,
+    "best_mae": 59.29498809616942,
+    "tolerance_used": 0.05
+  },
+  "11|Grade A|512|B2B": {
+    "population": "AllGen",
+    "channel": "B2B",
+    "family": "ridge",
+    "mae": 57.86019651318029,
+    "best_mae": 57.86019651318029,
+    "tolerance_used": 0.05
+  },
+  "11|Grade A|512|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
     "family": "lightgbm",
-    "mae": 116.81434843833452,
-    "best_mae": 114.38569202854286,
+    "mae": 53.04323267449024,
+    "best_mae": 53.04323267449024,
     "tolerance_used": 0.05
   },
   "11|Grade B|128|B2B": {
-    "population": "Gen11_B",
-    "channel": "B2B",
-    "family": "ridge",
-    "mae": 67.54660756596665,
-    "best_mae": 67.4957861704765,
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "catboost",
+    "mae": 20.18040092595524,
+    "best_mae": 20.18040092595524,
     "tolerance_used": 0.05
   },
   "11|Grade B|128|B2C": {
     "population": "Gen11_B",
+    "channel": "B2C",
+    "family": "linear",
+    "mae": 19.441297165835984,
+    "best_mae": 19.441297165835984,
+    "tolerance_used": 0.05
+  },
+  "11|Grade B|256|B2B": {
+    "population": "AllGen",
+    "channel": "B2B",
+    "family": "xgboost",
+    "mae": 33.004140303762334,
+    "best_mae": 33.004140303762334,
+    "tolerance_used": 0.05
+  },
+  "11|Grade B|256|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "catboost",
+    "mae": 17.28007089457303,
+    "best_mae": 17.28007089457303,
+    "tolerance_used": 0.05
+  },
+  "11|Grade B|512|B2B": {
+    "population": "Gen11_B",
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 31.349899293154635,
+    "best_mae": 31.349899293154635,
+    "tolerance_used": 0.05
+  },
+  "11|Grade B|512|B2C": {
+    "population": "Gen11_B",
     "channel": "Combined",
     "family": "ridge",
-    "mae": 57.61088390209897,
-    "best_mae": 57.61088390209897,
+    "mae": 21.553371743722938,
+    "best_mae": 21.553371743722938,
     "tolerance_used": 0.05
   },
   "11|Grade C|128|B2B": {
     "population": "AllGen",
-    "channel": "Combined",
-    "family": "lightgbm",
-    "mae": 61.3702153350219,
-    "best_mae": 60.49621650120929,
+    "channel": "B2B",
+    "family": "catboost",
+    "mae": 18.49959765291761,
+    "best_mae": 18.49959765291761,
     "tolerance_used": 0.05
   },
   "11|Grade C|128|B2C": {
     "population": "AllGen",
     "channel": "Combined",
     "family": "xgboost",
-    "mae": 44.86896843296889,
-    "best_mae": 43.2752620607366,
+    "mae": 27.08255045572916,
+    "best_mae": 27.08255045572916,
+    "tolerance_used": 0.05
+  },
+  "11|Grade C|256|B2B": {
+    "population": "AllGen",
+    "channel": "B2B",
+    "family": "xgboost",
+    "mae": 21.550090332031253,
+    "best_mae": 21.550090332031253,
+    "tolerance_used": 0.05
+  },
+  "11|Grade C|256|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "lightgbm",
+    "mae": 21.021654867185013,
+    "best_mae": 21.021654867185013,
+    "tolerance_used": 0.05
+  },
+  "11|Grade C|512|B2B": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "linear",
+    "mae": 50.022284390789096,
+    "best_mae": 50.022284390789096,
+    "tolerance_used": 0.05
+  },
+  "11|Grade C|512|B2C": {
+    "population": "AllGen",
+    "channel": "Combined",
+    "family": "lightgbm",
+    "mae": 60.69390088748594,
+    "best_mae": 60.69390088748594,
     "tolerance_used": 0.05
   }
 }

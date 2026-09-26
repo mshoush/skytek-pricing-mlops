@@ -20,6 +20,8 @@ PY_VERSION  := 3.11
 OFFER       ?= neptune_2026_10
 SCENARIO    ?= covariate_shift
 STAGE       ?= all
+PIPELINE_TIMEOUT_MINS  ?= 480
+PIPELINE_POLL_INTERVAL ?= 30
 DAG         ?= inference_monitoring
 TASK        ?= run_detection
 SVC         ?= api
@@ -30,6 +32,7 @@ TAIL        ?= 200
 .DEFAULT_GOAL := help
 
 .PHONY: help \
+        pipeline-full pipeline-fast pipeline-tune-only pipeline-train-only \
         setup setup-uv setup-python setup-env sync lock upgrade clean-env \
         env-setup env-check \
         up up-fresh rebuild down logs logs-api ps restart recreate-api recreate-dashboard \
@@ -315,6 +318,81 @@ pipeline-evaluate:
 	@$(PY) scripts/run_pipeline.py --stage evaluate
 pipeline-promote:
 	@$(PY) scripts/run_pipeline.py --stage promote
+pipeline-tune:
+	@$(UV_RUN) python -m pipelines.tune_v2
+
+tune: pipeline-tune
+
+pipeline-full:                       ## Ingestion → tuning → training → reload
+	@echo "======================================================================"
+	@echo "  Full pipeline: ingestion → tuning → training → API reload"
+	@echo "  ETA: ~4-5 hours (tuning dominates)"
+	@echo "======================================================================"
+	@$(MAKE) --no-print-directory _pipeline-orchestrate \
+		DAGS="ingestion tuning training"
+	@$(MAKE) --no-print-directory _reload-api
+	@$(MAKE) --no-print-directory _pipeline-report
+
+pipeline-fast:                       ## Ingestion → training → reload (skip tuning)
+	@echo "======================================================================"
+	@echo "  Fast pipeline: ingestion → training → API reload"
+	@echo "  Uses existing data/processed/v2/tuned_params.json if present;"
+	@echo "  falls back to fixed params from configs/models.yaml otherwise."
+	@echo "  ETA: ~1-2 hours"
+	@echo "======================================================================"
+	@if [ -f data/processed/v2/tuned_params.json ]; then \
+	    echo "  ✓ using tuned params ($$(python3 -c \"import json; print(len(json.load(open('data/processed/v2/tuned_params.json'))))\" ) combos)"; \
+	else \
+	    echo "  ⚠ no tuned_params.json — models will use fixed configs"; \
+	fi
+	@$(MAKE) --no-print-directory _pipeline-orchestrate \
+		DAGS="ingestion training"
+	@$(MAKE) --no-print-directory _reload-api
+	@$(MAKE) --no-print-directory _pipeline-report
+
+pipeline-tune-only:                  ## Run tuning only
+	@$(MAKE) --no-print-directory _pipeline-orchestrate DAGS="tuning"
+
+pipeline-train-only:                 ## Run training only
+	@$(MAKE) --no-print-directory _pipeline-orchestrate DAGS="training"
+
+# ---- internal helpers ------------------------------------------------------
+_pipeline-orchestrate:
+	@for dag in $(DAGS); do \
+	  echo ""; \
+	  echo ">>> DAG: $$dag  (unpause -> trigger -> poll)"; \
+	  $(COMPOSE) exec -T airflow airflow dags unpause $$dag >/dev/null 2>&1 || true; \
+	  $(COMPOSE) exec -T airflow bash /opt/airflow/scripts/wait_for_dag.sh $$dag $(PIPELINE_TIMEOUT_MINS) $(PIPELINE_POLL_INTERVAL) || exit 1; \
+	done
+
+_reload-api:
+	@echo ""
+	@echo ">>> Reloading API to pick up new models"
+	@$(COMPOSE) build --no-cache api >/dev/null 2>&1
+	@$(COMPOSE) up -d api >/dev/null
+	@sleep 20
+	@curl -sS http://localhost:8000/health | python3 -m json.tool 2>/dev/null || \
+	 echo "WARN: /health not ready yet — try again in a few seconds"
+
+_pipeline-report:
+	@echo ""
+	@echo "======================================================================"
+	@echo "  Pipeline complete"
+	@echo "======================================================================"
+	@echo ""
+	@echo "  UIs:"
+	@echo "    Airflow:    http://localhost:8080"
+	@echo "    MLflow:     http://localhost:5000"
+	@echo "    Streamlit:  http://localhost:8501"
+	@echo "    API docs:   http://localhost:8000/docs"
+	@echo "    Prometheus: http://localhost:9090"
+	@echo ""
+	@echo "  Quick checks:"
+	@echo "    make airflow-tasks DAG=training"
+	@echo "    make api-health"
+	@echo "    make api-predict"
+	@echo ""
+
 pipeline-offer:
 	@$(PY) scripts/run_pipeline.py --stage offer
 
@@ -403,6 +481,10 @@ airflow-clear:
 airflow-trigger-ingestion:
 	@$(COMPOSE) exec -T airflow airflow dags trigger ingestion >/dev/null
 	@echo "Triggered ingestion"
+
+airflow-trigger-tuning:
+	@$(COMPOSE) exec -T airflow airflow dags trigger tuning >/dev/null
+	@echo "Triggered tuning"
 
 airflow-trigger-training:
 	@$(COMPOSE) exec -T airflow airflow dags trigger training >/dev/null

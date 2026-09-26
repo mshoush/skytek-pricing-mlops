@@ -12,7 +12,7 @@ default_args = {
 with DAG(
     "training",
     schedule="0 4 * * 1",  # weekly, Monday 04:00
-    start_date=datetime(2026, 1, 1),
+    start_date=datetime(2026, 9, 26),  # pinned near now to suppress backfill
     catchup=False,
     default_args=default_args,
     tags=["skytek", "training"],
