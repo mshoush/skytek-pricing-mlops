@@ -100,6 +100,33 @@ jobs:
       - name: Forecast October 2026
         run: uv run python -m src.api.cli forecast --month 2026-10
 
+      - name: Debug artifact locations
+        if: always()
+        run: |
+          echo "=== pwd ==="
+          pwd
+          echo
+          echo "=== STORAGE_URI ==="
+          echo "STORAGE_URI=${STORAGE_URI:-<unset>}"
+          echo
+          echo "=== resolved paths ==="
+          uv run python -c "
+          from src import paths, storage
+          for name, p in [
+              ('routing_table',   paths.routing_table()),
+              ('conformal_q',     paths.conformal_q()),
+              ('promotion_state', paths.promotion_state()),
+              ('evidence_csv',    paths.evidence_csv()),
+              ('oos_parquet',     paths.oos_parquet()),
+              ('model_store',     paths.model_store()),
+              ('storage root',    storage._root()),
+          ]:
+              print(f'  {name:20s} {p}   exists={p.exists()}')
+          "
+          echo
+          echo "=== find conformal_q anywhere ==="
+          find . -name "conformal_q.json" -not -path "./.venv/*" -not -path "./.git/*" 2>/dev/null || echo "NOT FOUND anywhere"
+
       - name: Assert artifacts exist
         run: |
           set -e
