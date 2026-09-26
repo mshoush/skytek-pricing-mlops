@@ -257,19 +257,20 @@ directory.
 
 ---
 
+
 ## CI
 
-Every push to `main` runs three jobs (`.github/workflows/ci.yml`):
+Every push to `main` and every PR runs three jobs
+(`.github/workflows/ci.yml`):
 
 | Job | Runtime | What it catches |
 |---|---|---|
-| `lint-and-test` | ~2 min | ruff violations, broken YAML configs, test regressions |
-| `pipeline-verify` | ~5 min | end-to-end pipeline failures (no Docker) |
-| `docker-build` | ~10 min | Dockerfile regressions (uses `free-disk-space` + an nccl stub) |
+| `lint-and-test` | ~2 min | ruff, YAML config validation, pytest, `paths` sanity |
+| `pipeline-verify` | ~10 min | end-to-end pipeline (legacy engine), artifact assertions |
+| `docker-build` | ~10 min | `Dockerfile.app` + `Dockerfile.streamlit` regressions |
 
-No secrets required. See the badge at the top for current status.
+`make pipeline-full` locally and in the Docker stack, not in CI.
 
----
 
 ## License
 

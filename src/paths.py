@@ -64,4 +64,6 @@ def routing_table() -> Path:
 
 
 def conformal_q() -> Path:
-    return Path("models/conformal_q.json")
+    # Matches where conformal.save() writes: storage.path("conformal_q.json")
+    # resolves under STORAGE_URI (./data by default).
+    return Path("data/conformal_q.json")

@@ -44,7 +44,7 @@ make pipeline       # train + route + conformal + promote on the host
 `make pipeline` produces the model artifacts the Docker stack will serve:
 - `models/store/*.joblib` — per-segment models
 - `models/routing_table.json` — routing decisions
-- `models/conformal_q.json` — conformal intervals
+- `data/conformal_q.json` — conformal intervals
 - `data/processed/features.parquet` — for the dashboard
 
 Bring up the Docker stack:

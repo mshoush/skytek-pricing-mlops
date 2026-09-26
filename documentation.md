@@ -278,7 +278,7 @@ per-(pop, chan) tuned params from `tuned_params.json`.
 Reads `paths.evidence_csv()`, picks the best family per cell, writes
 `data/routing_table.json` (54 entries). Then reads
 `paths.oos_parquet()` and computes conformal q_hat per cell, writing
-`models/conformal_q.json`.
+`data/conformal_q.json`.
 
 ### `evaluate.py` — routing backtest
 
@@ -433,7 +433,7 @@ paths.oos_parquet()             # backtest_oos.parquet
 paths.model_store()             # models/store[_v2]
 paths.promotion_state()         # data/promotion_state.json
 paths.routing_table()           # data/routing_table.json
-paths.conformal_q()             # models/conformal_q.json
+paths.conformal_q()             # data/conformal_q.json
 ```
 
 ### `src/api/predictor.py`
@@ -471,7 +471,7 @@ assumption.
 
 ### Storage
 
-`models/conformal_q.json` — one entry per cell, keyed by
+`data/conformal_q.json` — one entry per cell, keyed by
 `"<gen>|<grade>|<storage>|<channel>"`.
 
 ### Refresh
@@ -948,7 +948,7 @@ writer of evidence, OOS parquet, or routing should call `paths.*`.
 docker compose down -v --remove-orphans
 make data-reset
 rm -f data/routing_table.json data/promotion_state.json
-rm -f models/routing_table.json models/conformal_q.json models/promotion_state.json
+rm -f models/routing_table.json data/conformal_q.json models/promotion_state.json
 rm -rf mlruns/ logs/
 
 docker compose up -d --build
