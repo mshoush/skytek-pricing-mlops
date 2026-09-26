@@ -19,7 +19,6 @@ on critical drift.
   verdicts with counter ranges and floors
 - **8-service Docker stack** — Airflow, MLflow, FastAPI, Streamlit,
   Prometheus, Pushgateway, Grafana, Postgres
-- **Slide-deck dashboard page** built for presentation screenshots
 - Everything is a `make` target — see `workflow.md`
 
 ---
@@ -28,15 +27,15 @@ on critical drift.
 
 A running stack with seven UIs:
 
-| Service | URL | Credentials |
-|---|---|---|
-| Airflow | http://localhost:8080 | admin / admin |
-| MLflow | http://localhost:5000 | — |
-| FastAPI | http://localhost:8000/docs | — |
-| Streamlit | http://localhost:8501 | — |
-| Grafana | http://localhost:3000 | admin / admin |
-| Prometheus | http://localhost:9090 | — |
-| Pushgateway | http://localhost:9091 | — |
+| Service | URL | 
+|---|---|
+| Airflow | http://localhost:8080 | 
+| MLflow | http://localhost:5000 | 
+| FastAPI | http://localhost:8000/docs | 
+| Streamlit | http://localhost:8501 | 
+| Grafana | http://localhost:3000 | 
+| Prometheus | http://localhost:9090 |
+| Pushgateway | http://localhost:9091 |
 
 Plus the underlying Postgres for Airflow + MLflow metadata on the Docker
 network (no host port needed).
@@ -52,8 +51,8 @@ network (no host port needed).
 - **~8 GB disk** — images + Postgres volume + model artifacts
 - **~6 GB RAM** — the Airflow container is the largest
 
-Tested on Linux (Ubuntu 22.04, Debian 12) and macOS (with Docker Desktop).
-Windows works under WSL2.
+Tested on Linux (Ubuntu 22.04).
+
 
 ---
 
@@ -111,7 +110,7 @@ make mlflow-ui         # → http://localhost:5000
 make grafana-open      # → http://localhost:3000
 ```
 
-The Streamlit dashboard has **10 pages**: Slide Deck, Overview, Data
+The Streamlit dashboard has **9 pages**: Overview, Data
 Explorer, Features, Models, Predict, Forecast, Offer, Drift, Tuning.
 
 **4. Run the full pipeline end to end**
@@ -176,15 +175,6 @@ make mlflow-aliases     # which version is production?
 make mlflow-runs        # last 15 runs
 ```
 
-Engine control:
-
-```bash
-make engine             # show the active engine (legacy|closure)
-make engine-v1          # switch to v1 (legacy)
-make engine-v2          # switch to v2 (closure)
-make paths              # show resolved paths for the active engine
-```
-
 Drift demo:
 
 ```bash
@@ -201,26 +191,6 @@ make help
 
 ---
 
-## Two engines, one codebase
-
-The pipeline supports two modes, selected by `training.engine` in
-`configs/pipeline.yaml`:
-
-| Engine | Paths | Families | Populations × Channels × Families | Backtest |
-|---|---|---|---|---|
-| `legacy` | `data/processed/`, `models/store/` | ridge, linear, catboost | 5 × 3 × 3 = **45** | 4-fold expanding |
-| `closure` | `data/processed/v2/`, `models/store_v2/` | naive_decay, recent_median, rolling_ridge, rolling_catboost, rolling_catboost_tuned, rolling_catboost_mono | 5 × 3 × 6 = **90** | rolling monthly origins |
-
-The closure engine adds Optuna tuning, OOF smoothed target encoding, a
-monotone-age CatBoost variant, and rule-based baselines. Every reader and
-writer resolves paths through `src/paths.py`, so switching engines is a
-single config change — `make engine-v2`.
-
-Both engines produce a **54-cell routing table** (3 generations × 3 grades
-× 3 storages × 2 channels).
-
----
-
 ## Project layout
 
 ```
@@ -233,7 +203,7 @@ skytek-pricing-mlops/
 │   ├── models/             Family closures, backtest harness, encoders, tuning
 │   ├── data/               Data loading, drift injection
 │   ├── offer/              Bulk-offer policy engine
-│   ├── dashboard/          Streamlit app (10 pages)
+│   ├── dashboard/          Streamlit app
 │   ├── config.py           YAML config loader
 │   ├── paths.py            Engine-aware path resolver
 │   └── storage.py          Low-level file helpers
@@ -280,9 +250,6 @@ make rebuild    # build all 4 custom images and start 8 services
 sleep 3m        # Airflow needs ~3 min for its first DB migration
 make smoke
 ```
-
-**No secrets, no cloud credentials, no external dependencies.** Everything
-runs on the local machine.
 
 The only machine-specific bit is `AIRFLOW_UID`, which `make setup` sets to
 `$(id -u)` — that's why the container can write to the bind-mounted `data/`

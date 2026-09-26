@@ -92,14 +92,24 @@ class Service:
             except ValueError:
                 continue
             obj = joblib.load(f)
-            if isinstance(obj, dict) and "family" in obj:
-                # v2 bundle
+
+            if isinstance(obj, dict) and "closure" in obj:
+                # closure bundle — has feature_columns, cat_cols, closure
                 self.models[(pop, chan, fam)] = obj
                 self.smearing[(pop, chan, fam)] = float(obj.get("smearing", 1.0))
+
+            elif isinstance(obj, dict) and "model" in obj and "numerical" in obj:
+                # legacy bundle — has numerical, categorical, family
+                # unwrap to the raw sklearn Pipeline so Service.predict's
+                # else-branch handles it like a v1 model
+                self.models[(pop, chan, fam)] = obj["model"]
+                self.smearing[(pop, chan, fam)] = float(obj.get("smearing", 1.0))
+
             elif hasattr(obj, "predict"):
-                # v1 sklearn Pipeline
+                # bare sklearn Pipeline
                 self.models[(pop, chan, fam)] = obj
                 self.smearing[(pop, chan, fam)] = 1.0
+
             else:
                 continue
 
