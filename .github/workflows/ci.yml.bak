@@ -1,0 +1,218 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  # ----------------------------------------------------------------
+  # Fast: lint + config validation + unit tests. No Docker, no data.
+  # ----------------------------------------------------------------
+  lint-and-test:
+    name: Lint + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        run: uv python install ${{ env.PYTHON_VERSION }}
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Lint (ruff)
+        run: uv run ruff check src pipelines scripts tests
+
+      - name: Validate YAML configs
+        run: |
+          uv run python -c "from src import config; \
+          config.schema(); config.pipeline(); config.models(); \
+          config.routing(); config.drift(); \
+          print('all configs valid')"
+
+      - name: Sanity check paths module
+        run: |
+          uv run python -c "from src import paths; \
+          print('engine:', paths.engine()); \
+          print('model_store:', paths.model_store()); \
+          print('evidence_csv:', paths.evidence_csv())"
+
+      - name: Run tests
+        run: uv run pytest -v
+
+  # ----------------------------------------------------------------
+  # Full offline pipeline — proves the stack works on a fresh
+  # machine. Forced to the legacy engine so CI finishes in ~10 min
+  # (the closure engine's 90-backtest sweep would take ~30+ min).
+  # ----------------------------------------------------------------
+  pipeline-verify:
+    name: Offline pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: lint-and-test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        run: uv python install ${{ env.PYTHON_VERSION }}
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Force legacy engine for CI
+        run: |
+          sed -i 's/^  engine:.*/  engine: legacy/' configs/pipeline.yaml
+          echo "engine is now:"
+          grep "^  engine:" configs/pipeline.yaml
+
+      - name: Show resolved paths
+        run: |
+          uv run python -c "from src import paths; \
+          print('engine:', paths.engine()); \
+          print('model_store:', paths.model_store()); \
+          print('evidence_csv:', paths.evidence_csv())"
+
+      - name: Run pipeline end to end
+        run: uv run python scripts/run_pipeline.py --stage all
+
+      - name: Verify offline
+        run: uv run python scripts/verify_offline.py
+
+      - name: Forecast October 2026
+        run: uv run python -m src.api.cli forecast --month 2026-10
+
+      - name: Debug artifact locations
+        if: always()
+        run: |
+          echo "=== pwd ==="
+          pwd
+          echo
+          echo "=== STORAGE_URI ==="
+          echo "STORAGE_URI=${STORAGE_URI:-<unset>}"
+          echo
+          echo "=== resolved paths ==="
+          uv run python -c "
+          from src import paths, storage
+          for name, p in [
+              ('routing_table',   paths.routing_table()),
+              ('conformal_q',     paths.conformal_q()),
+              ('promotion_state', paths.promotion_state()),
+              ('evidence_csv',    paths.evidence_csv()),
+              ('oos_parquet',     paths.oos_parquet()),
+              ('model_store',     paths.model_store()),
+              ('storage root',    storage._root()),
+          ]:
+              print(f'  {name:20s} {p}   exists={p.exists()}')
+          "
+          echo
+          echo "=== find conformal_q anywhere ==="
+          find . -name "conformal_q.json" -not -path "./.venv/*" -not -path "./.git/*" 2>/dev/null || echo "NOT FOUND anywhere"
+
+      - name: Assert artifacts exist
+        run: |
+          set -e
+
+          echo "=== models ==="
+          n_models=$(ls models/store/*.joblib 2>/dev/null | wc -l)
+          echo "model bundles: $n_models"
+          test "$n_models" -gt 0 || (echo "no model bundles produced"; exit 1)
+
+          echo "=== routing table ==="
+          uv run python -c "
+          import json
+          from src import paths
+          p = paths.routing_table()
+          assert p.exists(), f'routing table missing at {p}'
+          rt = json.load(open(p))
+          print(f'{len(rt)} routes  ({p})')
+          assert len(rt) == 54, f'expected 54 routes, got {len(rt)}'
+          "
+
+          echo "=== conformal q_hat ==="
+          uv run python -c "
+          from src import paths, conformal
+          p = paths.conformal_q()
+          assert p.exists(), f'conformal table missing at {p}'
+          q = conformal.load()
+          print(f'q_hat loaded: {q}  ({p})')
+          "
+
+          echo "=== promotion state ==="
+          uv run python -c "
+          import json
+          from src import paths
+          p = paths.promotion_state()
+          assert p.exists(), f'promotion state missing at {p}'
+          s = json.load(open(p))
+          print(f\"version={s.get('version')} mae={s.get('mae'):.2f}  ({p})\")
+          "
+
+      - name: Upload artifacts (for debugging failed runs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-artifacts
+          path: |
+            data/routing_table.json
+            data/promotion_state.json
+            data/conformal_q.json
+            models/conformal_q.json
+            data/processed/backtest_evidence.csv
+            data/processed/backtest_oos.parquet
+          if-no-files-found: warn
+          retention-days: 7
+
+  # ----------------------------------------------------------------
+  # Docker build — catches Dockerfile regressions in the two
+  # custom images that change most often.
+  # ----------------------------------------------------------------
+  docker-build:
+    name: Docker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: lint-and-test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API and dashboard images
+        run: docker compose build api dashboard
+
+      - name: Verify images exist
+        run: docker compose images
+
+      - name: Show images
+        run: docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" | head -10

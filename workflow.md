@@ -13,13 +13,15 @@ component misbehaves.
 2. [Daily workflow](#2-daily-workflow)
 3. [The stack — services and URLs](#3-the-stack--services-and-urls)
 4. [Common tasks](#4-common-tasks)
-5. [Airflow operations](#5-airflow-operations)
-6. [MLflow operations](#6-mlflow-operations)
-7. [Drift demo workflow](#7-drift-demo-workflow)
-8. [Monitoring stack](#8-monitoring-stack)
-9. [Troubleshooting](#9-troubleshooting)
-10. [Cleanup and reset](#10-cleanup-and-reset)
-11. [Reference — every make target](#11-reference--every-make-target)
+5. [Pipeline orchestration](#5-pipeline-orchestration)
+6. [Engine switching (v1 legacy ↔ v2 closure)](#6-engine-switching-v1-legacy--v2-closure)
+7. [Airflow operations](#7-airflow-operations)
+8. [MLflow operations](#8-mlflow-operations)
+9. [Drift demo workflow](#9-drift-demo-workflow)
+10. [Monitoring stack](#10-monitoring-stack)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Cleanup and reset](#12-cleanup-and-reset)
+13. [Reference — every make target](#13-reference--every-make-target)
 
 ---
 
@@ -42,15 +44,18 @@ make pipeline       # train + route + conformal + promote on the host
 - append `AIRFLOW_UID=$(id -u)` so container processes can write to bind-mounted volumes
 
 `make pipeline` produces the model artifacts the Docker stack will serve:
-- `models/store/*.joblib` — per-segment models
+- `models/store/*.joblib` (v1) or `models/store_v2/*.joblib` (v2) — per-segment models
 - `models/routing_table.json` — routing decisions
 - `data/conformal_q.json` — conformal intervals
 - `data/processed/features.parquet` — for the dashboard
 
+Which store the pipeline writes is decided by the `engine` key in
+`configs/pipeline.yaml` — see [Engine switching](#6-engine-switching-v1-legacy--v2-closure).
+
 Bring up the Docker stack:
 
 ```bash
-make up             # cached images, quick
+make up             # cached images, quick — prints all URLs
 # or, if this is the very first boot (or after code changes):
 make rebuild        # rebuild all images then start
 ```
@@ -81,6 +86,7 @@ make smoke          # verify
 make api-health     # {"status": "ok", "model_loaded": true, ...}
 make api-predict    # Gen11 / Grade B / 128 GB / B2B / October 2026
 make api-info       # routing table + conformal q_hat
+make api-metrics    # /metrics (Prometheus exposition)
 ```
 
 **Getting a full price sheet (host-side, no HTTP):**
@@ -135,6 +141,10 @@ make stats          # live CPU/mem per container
 make port-check     # confirm each published port is listening
 ```
 
+`make smoke` hits 7 HTTP endpoints (Postgres has no HTTP surface, so it's
+only covered by the container-status half of the report). `make up` also
+prints the full URL roster when it finishes.
+
 ---
 
 ## 4. Common tasks
@@ -183,9 +193,123 @@ Required vars: `AIRFLOW_UID`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
 `POSTGRES_DB`, `AIRFLOW_ADMIN_USER`, `AIRFLOW_ADMIN_PASSWORD`,
 `GRAFANA_ADMIN_PASSWORD`.
 
+Also useful:
+
+```bash
+make lock           # refresh uv.lock
+make upgrade        # upgrade all deps, re-lock, re-sync
+make clean-env      # rm -rf .venv uv.lock, then re-sync
+```
+
 ---
 
-## 5. Airflow operations
+## 5. Pipeline orchestration
+
+There are two ways to run the pipeline: **host-side** (no Docker, trains on
+the host) and **orchestrated** (drives the Airflow DAGs, waits for each to
+finish, then reloads the API).
+
+### Host-side
+
+```bash
+make pipeline            # all stages: load → train → route → evaluate → promote
+make pipeline-load
+make pipeline-preprocess
+make pipeline-features
+make pipeline-train
+make pipeline-route
+make pipeline-evaluate
+make pipeline-promote
+make pipeline-tune       # alias: make tune
+make pipeline-offer      # offer-evaluation stage
+```
+
+These call `scripts/run_pipeline.py --stage <name>` directly, so they need
+`uv` and the host venv but no Docker.
+
+### Orchestrated — the two big ones
+
+```bash
+make pipeline-full       # closure/v2: ingestion → tuning → training → API reload  (~1–1.5 h)
+make pipeline-fast       # legacy/v1:  ingestion → training → API reload           (~15–25 min)
+make pipeline-resume     # continue each DAG from its last failed task
+```
+
+`pipeline-full` and `pipeline-fast` both:
+1. Set the engine (`closure` or `legacy` respectively — override with `ENGINE=…`)
+2. Unpause + trigger each DAG in order, polling until each completes
+   (`PIPELINE_TIMEOUT_MINS=480`, `PIPELINE_POLL_INTERVAL=30` by default)
+3. Rebuild the API image (`docker compose build --no-cache api`) and restart it
+4. Print a completion report with UI URLs and quick checks
+
+`pipeline-resume` runs `scripts/resume_dag.sh` inside the Airflow container
+for each of `ingestion tuning training`, then reloads the API the same way.
+Use this after fixing a failed task instead of re-running the full pipeline.
+
+### Orchestrated — the small ones
+
+```bash
+make pipeline-tune-only     # run the tuning DAG only
+make pipeline-train-only    # run the training DAG only
+```
+
+### Tunables
+
+Override any of these on the command line:
+
+| Variable | Default | Used by |
+|---|---|---|
+| `ENGINE` | varies | `engine-set`, `pipeline-full`, `pipeline-fast` |
+| `PIPELINE_TIMEOUT_MINS` | `480` | `pipeline-full`, `pipeline-fast`, `pipeline-resume` |
+| `PIPELINE_POLL_INTERVAL` | `30` | same |
+| `DAG` | `inference_monitoring` | all `airflow-*` targets |
+| `TASK` | `run_detection` | `airflow-task-log` |
+| `SVC` | `api` | `logs-api` |
+| `TAIL` | `200` | `logs`, `logs-api`, `airflow-logs` |
+
+---
+
+## 6. Engine switching (v1 legacy ↔ v2 closure)
+
+Two model families ship with the repo, selected by the `engine` key in
+`configs/pipeline.yaml`:
+
+- **v1 / `legacy`** — fast single-model-per-segment store at `models/store/`
+- **v2 / `closure`** — the tuning-driven closure engine at `models/store_v2/`
+
+```bash
+make engine                    # show the current value
+make engine-v2                 # switch to v2 (closure)
+make engine-v1                 # switch to v1 (legacy)
+make engine-set ENGINE=legacy  # explicit form
+make paths                     # show resolved paths for the active engine
+```
+
+`make paths` prints something like:
+
+```
+engine:        closure
+is_v2:         True
+evidence_csv:  reports/v2/backtest_evidence.csv
+oos_parquet:   data/processed/v2/backtest_oos.parquet
+model_store:   models/store_v2
+```
+
+After switching, the API needs to be restarted so it resolves the new store:
+
+```bash
+make recreate-api
+```
+
+The orchestrated pipelines select an engine automatically:
+- `make pipeline-full` → forces `closure` (v2)
+- `make pipeline-fast` → forces `legacy` (v1)
+
+Override with `ENGINE=` on the command line.
+
+---
+
+## 7. Airflow operations
 
 ### Listing DAGs and runs
 
@@ -209,20 +333,21 @@ Prints the path of the latest `attempt=N.log` and its last 50 lines.
 ### Retrying a run
 
 ```bash
-make airflow-clear DAG=training         # clears today's runs, DAG re-runs
+make airflow-clear DAG=training         # clears runs in the 2026-09-25 window, DAG re-runs
 ```
 
-By default the clear covers the 2026-09-25 date range (the demo start date
-in the DAG definitions). Edit the `airflow-clear` target's `-s`/`-e` if you
+The clear uses `-s 2026-09-25 -e 2026-09-25` (the demo start date baked into
+the DAG definitions). Edit the `airflow-clear` target's `-s`/`-e` if you
 need a different window.
 
 ### Triggering
 
 ```bash
 make airflow-trigger-ingestion
+make airflow-trigger-tuning
 make airflow-trigger-training
 make airflow-trigger-monitoring
-make airflow-trigger-all                # all three at once
+make airflow-trigger-all                # ingestion + training + monitoring
 ```
 
 ### Pause / unpause
@@ -230,7 +355,7 @@ make airflow-trigger-all                # all three at once
 ```bash
 make airflow-pause DAG=training
 make airflow-unpause DAG=training
-make airflow-unpause-all
+make airflow-unpause-all                # unpauses ingestion, training, inference_monitoring
 ```
 
 Pause a DAG if it keeps failing on a cold start and you want to stop the
@@ -244,11 +369,14 @@ Airflow picks up changes to `dags/` every 30 s. To force it:
 make airflow-reload
 ```
 
-### The three DAGs
+### The DAGs
 
 **`ingestion`** — scheduled daily at 06:00 UTC
 - `load` → `preprocess` → `features`
 - Reads raw listings, writes `data/processed/features.parquet`
+
+**`tuning`** — the v2 closure engine's hyperparameter search. Run by
+`pipeline-full` and `pipeline-tune-only`; skipped by `pipeline-fast`.
 
 **`training`** — scheduled weekly, also triggered by `inference_monitoring`
 - `train` → `route` → `evaluate` → `promote`
@@ -263,7 +391,7 @@ make airflow-reload
 
 ---
 
-## 6. MLflow operations
+## 8. MLflow operations
 
 ### Registered models
 
@@ -288,7 +416,9 @@ make recreate-api
 
 ### The MLflow UI
 
-http://localhost:5000
+```bash
+make mlflow-ui          # prints http://localhost:5000
+```
 
 - **Experiments** tab — all training runs, sortable by metric
 - **Models** tab — registered models + aliases
@@ -296,7 +426,7 @@ http://localhost:5000
 
 ---
 
-## 7. Drift demo workflow
+## 9. Drift demo workflow
 
 The demo path that exercises monitoring → branch → retrain end to end.
 
@@ -343,7 +473,7 @@ make drift-disable                          # turn off injection
 | Step | Underlying target |
 |---|---|
 | Inject | `make drift-demo SCENARIO=$(SCENARIO)` |
-| Clear | `make airflow-clear DAG=inference_monitoring` |
+| Clear | `make drift-clear` → `make airflow-clear DAG=inference_monitoring` |
 | Trigger | `make airflow-trigger-monitoring` |
 
 All three use the same `SCENARIO` value, so `make drift-fire SCENARIO=concept_drift`
@@ -351,7 +481,7 @@ propagates cleanly.
 
 ---
 
-## 8. Monitoring stack
+## 10. Monitoring stack
 
 ### Prometheus
 
@@ -402,7 +532,9 @@ push failed. Run `make airflow-trigger-monitoring`, wait 60 s, retry.
 
 ### Grafana
 
-http://localhost:3000 (admin / admin)
+```bash
+make grafana-open       # prints http://localhost:3000  (admin / admin)
+```
 
 **Datasource** — Prometheus, provisioned automatically from
 `infrastructure/grafana/provisioning/`. Verify under
@@ -422,7 +554,7 @@ http://localhost:3000 (admin / admin)
 
 ---
 
-## 9. Troubleshooting
+## 11. Troubleshooting
 
 ### "Everything is broken"
 
@@ -434,6 +566,8 @@ make smoke          # endpoints reachable?
 make stats          # anything pegged at 100%?
 make logs           # tail everything, look for the first error
 ```
+
+If you suspect a stale image, `make rebuild` or `make up-fresh`.
 
 ### "Service X is unhealthy"
 
@@ -454,6 +588,15 @@ make airflow-tasks DAG=<dag>            # which task? what state?
 make airflow-task-log DAG=<dag> TASK=<task>   # what did it print?
 ```
 
+### "A DAG failed mid-pipeline — I don't want to restart everything"
+
+```bash
+make pipeline-resume
+```
+
+This resumes `ingestion`, `tuning`, and `training` from their last failed
+task and reloads the API at the end.
+
 ### "Task X is `up_for_retry` and stuck"
 
 ```bash
@@ -473,6 +616,12 @@ grep -A4 '^api-predict:' Makefile
 
 The `-d '...'` line must be **one line of JSON with no trailing backslash
 inside the single quotes**. See the working recipe in the Makefile.
+
+### "The `/forecast` endpoint isn't there"
+
+`make api-forecast` will tell you: the HTTP endpoint isn't implemented in
+this build. Use the host-side `make forecast` instead, which runs
+`src.api.cli forecast --month 2026-10`.
 
 ### "`PermissionError` in a DAG task"
 
@@ -501,6 +650,15 @@ make api-health     # check the model_version field
 The API resolves the `production` alias **once at startup**. Restarting is
 required.
 
+### "I switched engine but the API is still serving the old store"
+
+Same cause — the API resolves the store path at startup. After
+`make engine-v2` / `make engine-v1`:
+
+```bash
+make recreate-api
+```
+
 ### "MLflow shows 404 on /metrics"
 
 MLflow doesn't expose Prometheus metrics. Remove that job from
@@ -522,14 +680,24 @@ RUN pip uninstall -y apache-airflow-providers-amazon || true
 
 Then `make rebuild`.
 
+### "I just want to know what versions I'm on"
+
+```bash
+make doctor
+```
+
+Prints OS/shell, uv/docker/compose versions, project file presence, and the
+versions of pandas, sklearn, mlflow, xgboost, lightgbm, catboost, streamlit,
+and evidently inside the project venv.
+
 ---
 
-## 10. Cleanup and reset
+## 12. Cleanup and reset
 
 ### Soft reset (keeps Docker volumes)
 
 ```bash
-make data-clean      # wipe data/, models/, reports/, mlruns/
+make data-clean      # wipe data/, models/, reports/, mlruns/ (v1 + v2)
 make pipeline        # rebuild models on the host
 make drift-demo      # recreate the current window
 ```
@@ -555,15 +723,15 @@ make docker-prune    # docker system prune -f
 ### Regenerate one thing
 
 ```bash
-make data-reset      # just recreate data/ dir structure
-make reports-clean   # empty reports/
-make mlruns-clean    # empty local mlruns/
+make data-reset        # recreate data/ + models/ dir structure (v1 + v2)
+make reports-clean     # empty reports/
+make mlruns-clean      # empty local mlruns/
 make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 ```
 
 ---
 
-## 11. Reference — every make target
+## 13. Reference — every make target
 
 ### Setup
 
@@ -572,16 +740,26 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 | `make setup` | uv + Python + deps + .env |
 | `make sync` | re-sync from `uv.lock` |
 | `make lock` | refresh `uv.lock` |
-| `make upgrade` | upgrade all deps, re-lock |
+| `make upgrade` | upgrade all deps, re-lock, re-sync |
 | `make env-setup` | write `.env` from `.env.example` |
 | `make env-check` | audit `.env` for required vars |
-| `make clean-env` | remove `.venv` and re-sync |
+| `make clean-env` | remove `.venv` + `uv.lock`, re-sync |
+
+### Engine
+
+| Target | Effect |
+|---|---|
+| `make engine` | print current `engine` value |
+| `make engine-set ENGINE=x` | set `engine` to `legacy` or `closure` |
+| `make engine-v1` | alias for `engine-set ENGINE=legacy` |
+| `make engine-v2` | alias for `engine-set ENGINE=closure` |
+| `make paths` | show resolved paths for the active engine |
 
 ### Stack
 
 | Target | Effect |
 |---|---|
-| `make up` | bring up (uses cached images) |
+| `make up` | bring up (uses cached images) + print URLs |
 | `make rebuild` | rebuild all images, bring up |
 | `make up-fresh` | down + rebuild + up |
 | `make down` | stop |
@@ -591,6 +769,7 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 | `make stats` | live resource usage |
 | `make smoke` | health check (containers + endpoints) |
 | `make port-check` | confirm ports are listening |
+| `make dashboard-health` | HTTP 200 check for Streamlit |
 | `make restart` | restart all containers |
 | `make recreate-api` | rebuild + restart API |
 | `make recreate-dashboard` | rebuild + restart dashboard |
@@ -599,12 +778,39 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 
 | Target | Effect |
 |---|---|
-| `make pipeline` | full pipeline |
-| `make pipeline-<stage>` | one stage |
+| `make pipeline` | full pipeline (`--stage all`) |
+| `make pipeline-load` | load stage |
+| `make pipeline-preprocess` | preprocess stage |
+| `make pipeline-features` | features stage |
+| `make pipeline-train` | train stage |
+| `make pipeline-route` | route stage |
+| `make pipeline-evaluate` | evaluate stage |
+| `make pipeline-promote` | promote stage |
+| `make pipeline-tune` / `make tune` | run `pipelines.tune_v2` |
+| `make pipeline-offer` | offer-evaluation stage |
 | `make forecast` | October 2026 price sheet |
 | `make offer OFFER=x` | evaluate an offer |
-| `make verify` | offline end-to-end check |
+| `make offer-eval OFFER=x` | same as `offer` |
+
+### Pipeline (orchestrated)
+
+| Target | Effect |
+|---|---|
+| `make pipeline-full` | closure/v2: ingestion → tuning → training → API reload |
+| `make pipeline-fast` | legacy/v1: ingestion → training → API reload |
+| `make pipeline-resume` | resume each DAG from last failed task |
+| `make pipeline-tune-only` | run tuning DAG only |
+| `make pipeline-train-only` | run training DAG only |
+
+### Verification
+
+| Target | Effect |
+|---|---|
+| `make verify` / `make verify-offline` | offline end-to-end check |
+| `make verify-api` | API verification script |
 | `make verify-config` | validate YAML configs |
+| `make verify-smoke` | config + parquet shape check |
+| `make routing-evidence` | rebuild `backtest_evidence.csv` |
 
 ### Airflow
 
@@ -615,15 +821,16 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 | `make airflow-tasks DAG=x` | task states for latest run |
 | `make airflow-states` | alias for `inference_monitoring` |
 | `make airflow-task-log DAG=x TASK=y` | read the task's log |
-| `make airflow-clear DAG=x` | clear latest run |
+| `make airflow-clear DAG=x` | clear run in the 2026-09-25 window |
 | `make airflow-trigger-ingestion` | trigger ingestion |
+| `make airflow-trigger-tuning` | trigger tuning |
 | `make airflow-trigger-training` | trigger training |
 | `make airflow-trigger-monitoring` | trigger monitoring |
-| `make airflow-trigger-all` | all three |
+| `make airflow-trigger-all` | ingestion + training + monitoring |
 | `make airflow-reload` | reserialize DAGs |
 | `make airflow-pause DAG=x` | pause |
 | `make airflow-unpause DAG=x` | unpause |
-| `make airflow-unpause-all` | unpause all |
+| `make airflow-unpause-all` | unpause ingestion, training, inference_monitoring |
 | `make airflow-logs` | tail Airflow service |
 
 ### MLflow
@@ -634,6 +841,7 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 | `make mlflow-aliases` | show aliases |
 | `make mlflow-runs` | last 15 runs |
 | `make mlflow-promote VERSION=N` | set production alias |
+| `make mlflow-ui` | print MLflow URL |
 
 ### API + UI
 
@@ -641,6 +849,7 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 |---|---|
 | `make api-health` | `/health` |
 | `make api-predict` | POST a sample prediction |
+| `make api-forecast` | POST `/forecast` (stub — usually not implemented) |
 | `make api-info` | routing + q_hat |
 | `make api-metrics` | `/metrics` |
 | `make dashboard-open` | print Streamlit URL |
@@ -685,8 +894,8 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 
 | Target | Effect |
 |---|---|
-| `make data-clean` / `make clean` | wipe data, models, reports, mlruns |
-| `make data-reset` | recreate dir structure |
+| `make data-clean` / `make clean` | wipe data, models, reports, mlruns (v1 + v2) |
+| `make data-reset` | recreate dir structure (v1 + v2) |
 | `make reports-clean` | empty `reports/` |
 | `make mlruns-clean` | empty local `mlruns/` |
 | `make nuke` | down + volume prune |
@@ -703,12 +912,13 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 
 ## Quick reference card
 
-The five commands you'll actually type 90% of the time:
+The commands you'll actually type 90% of the time:
 
 ```bash
 make up                    # start
 make smoke                 # verify
-make airflow-trigger-all   # run all DAGs
+make pipeline-full         # closure pipeline via Airflow (~1–1.5 h)
+make pipeline-fast         # legacy pipeline via Airflow (~15–25 min)
 make dashboard-open        # look at the UI
 make down                  # stop
 ```
@@ -720,6 +930,15 @@ make ps
 make smoke
 make logs-api SVC=<the-failing-thing>
 make airflow-task-log DAG=<dag> TASK=<task>
+make pipeline-resume       # resume from last failed task
+```
+
+Switching engines:
+
+```bash
+make engine-v2             # closure
+make recreate-api
+make paths                 # confirm resolved paths
 ```
 
 When you want a fresh start:

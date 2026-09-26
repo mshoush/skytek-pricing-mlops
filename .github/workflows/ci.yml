@@ -128,32 +128,7 @@ jobs:
           find . -name "conformal_q.json" -not -path "./.venv/*" -not -path "./.git/*" 2>/dev/null || echo "NOT FOUND anywhere"
 
       - name: Assert artifacts exist
-        run: |
-          set -e
-          echo "=== models ==="
-          n_models=$(ls models/store/*.joblib 2>/dev/null | wc -l)
-          echo "model bundles: $n_models"
-          test "$n_models" -gt 0 || (echo "no model bundles produced"; exit 1)
-
-          echo "=== routing table ==="
-          test -f data/routing_table.json || (echo "routing table missing"; exit 1)
-          uv run python -c "
-          import json
-          rt = json.load(open('data/routing_table.json'))
-          print(f'{len(rt)} routes')
-          assert len(rt) == 54, f'expected 54 routes, got {len(rt)}'
-          "
-
-          echo "=== conformal q_hat ==="
-          test -f models/conformal_q.json || (echo "conformal table missing"; exit 1)
-
-          echo "=== promotion state ==="
-          test -f data/promotion_state.json || (echo "promotion state missing"; exit 1)
-          uv run python -c "
-          import json
-          s = json.load(open('data/promotion_state.json'))
-          print(f\"version={s.get('version')} mae={s.get('mae'):.2f}\")
-          "
+        run: uv run python scripts/ci_assert_artifacts.py
 
       - name: Upload artifacts (for debugging failed runs)
         if: always()
@@ -163,7 +138,10 @@ jobs:
           path: |
             data/routing_table.json
             data/promotion_state.json
+            data/conformal_q.json
             models/conformal_q.json
+            data/processed/backtest_evidence.csv
+            data/processed/backtest_oos.parquet
           if-no-files-found: warn
           retention-days: 7
 
