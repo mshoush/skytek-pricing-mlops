@@ -19,7 +19,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from src import config, storage
+from src import config, paths, storage
 from src.models.backtest import run_backtest, summarise_backtest
 from src.models.families import build_family_closure
 
@@ -30,9 +30,26 @@ except Exception:
     HAS_MLFLOW = False
 
 
+def _ensure_experiments():
+    """Idempotently create the three Skytek MLflow experiments.
+
+    Runs at task start so a wiped MLflow DB never breaks the pipeline.
+    Uses get-or-create on *names*, never cached IDs, so it survives any
+    Postgres volume reset.
+    """
+    from mlflow.tracking import MlflowClient
+    client = MlflowClient()
+    for name in ("skytek_pricing", "skytek_pricing_tuning", "skytek_pricing_v2"):
+        exp = client.get_experiment_by_name(name)
+        if exp is None:
+            client.create_experiment(name)
+        elif exp.lifecycle_stage == "deleted":
+            client.restore_experiment(exp.experiment_id)
+
+
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = Path(os.environ.get("MODELS_DIR", _PROJECT_ROOT / "models"))
-STORE_V2 = MODELS_DIR / "store_v2"
+STORE_V2 = paths.model_store()
 
 
 def _load_tuned_params() -> dict:
@@ -110,6 +127,7 @@ def run() -> None:
     if HAS_MLFLOW:
         uri = os.environ.get("MLFLOW_TRACKING_URI") or f"file:{_PROJECT_ROOT / 'mlruns'}"
         mlflow.set_tracking_uri(uri)
+        _ensure_experiments()
         mlflow.set_experiment("skytek_pricing_v2")
 
     print(f"[train_v2] features={len(features)} families={len(closure_families)}")

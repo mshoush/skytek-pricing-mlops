@@ -17,14 +17,18 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from src import config, storage
+import pandas as pd
+
+from src import config, paths
 
 
 def run() -> None:
-    ev = storage.read_csv("processed", "backtest_evidence.csv")
+    ev = pd.read_csv(paths.evidence_csv())
     current_mae = float(ev["mae"].median())
 
-    state_path = storage.path("promotion_state.json")
+    state_path = paths.promotion_state()
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+
     prev_version = 0
     prev_mae = None
 
@@ -46,8 +50,7 @@ def run() -> None:
         print(f"[promote] current={current_mae:.2f} prev={prev_mae:.2f} "
               f"improvement={improvement_pct:.2f}% threshold={threshold}%")
     else:
-        promote = True
-        # print(f"[promote] first promotion; current mae={current_mae:.2f}")
+        print(f"[promote] first promotion; current mae={current_mae:.2f}")
 
     if promote:
         new_state = {

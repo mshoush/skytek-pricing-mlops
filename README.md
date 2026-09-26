@@ -3,24 +3,30 @@
 [![CI](https://github.com/mshoush/skytek-pricing-mlops/actions/workflows/ci.yml/badge.svg)](https://github.com/mshoush/skytek-pricing-mlops/actions/workflows/ci.yml)
 
 An end-to-end MLOps stack that predicts **used aircraft part prices** with
-conformal confidence intervals, and monitors the deployed model for drift
-with automatic retraining on critical drift.
+conformal confidence intervals, evaluates bulk offers against a policy
+engine, and monitors the deployed model for drift with automatic retraining
+on critical drift.
 
 **Highlights**
 
-- 45 per-segment models (ridge, xgboost, lightgbm, catboost) chosen per
-  (population × channel) via an auto-generated routing table
-- Weighted split conformal intervals on every prediction
-- Closed-loop drift monitoring that fires retraining when severity is critical
-- 8-service Docker stack: Airflow, MLflow, FastAPI, Streamlit, Prometheus,
-  Pushgateway, Grafana, Postgres
-- All operations exposed as `make` targets — see `workflow.md`
+- **90 per-segment models** across 5 populations × 3 channels × 6 families,
+  chosen per cell by a **54-entry routing table**
+- **Weighted split conformal intervals** on every prediction
+- **Closed-loop drift monitoring** — critical severity fires retraining
+- **Optuna + Hyperband tuning** per (population, channel) with an
+  MLflow-logged leaderboard
+- **Bulk-offer policy engine** — ACCEPT / COUNTER / CONDITIONAL / REJECT
+  verdicts with counter ranges and floors
+- **8-service Docker stack** — Airflow, MLflow, FastAPI, Streamlit,
+  Prometheus, Pushgateway, Grafana, Postgres
+- **Slide-deck dashboard page** built for presentation screenshots
+- Everything is a `make` target — see `workflow.md`
 
 ---
 
 ## What you get
 
-A running stack with these UIs:
+A running stack with seven UIs:
 
 | Service | URL | Credentials |
 |---|---|---|
@@ -32,7 +38,7 @@ A running stack with these UIs:
 | Prometheus | http://localhost:9090 | — |
 | Pushgateway | http://localhost:9091 | — |
 
-Plus the underlying Postgres for Airflow + MLflow metadata, on the Docker
+Plus the underlying Postgres for Airflow + MLflow metadata on the Docker
 network (no host port needed).
 
 ---
@@ -43,8 +49,8 @@ network (no host port needed).
 - **`uv`** — installed automatically by `make setup` if missing
 - **Python 3.11** — installed by `uv` on demand
 - **Make** — for the command interface
-- **~6 GB disk** — images + Postgres volume + model artifacts
-- **~4 GB RAM** — the Airflow container is the largest
+- **~8 GB disk** — images + Postgres volume + model artifacts
+- **~6 GB RAM** — the Airflow container is the largest
 
 Tested on Linux (Ubuntu 22.04, Debian 12) and macOS (with Docker Desktop).
 Windows works under WSL2.
@@ -70,7 +76,7 @@ make pipeline
 # 5. Bring up the 8-service stack
 make rebuild
 
-# 6. Wait ~2 minutes for Airflow's DB migration on first boot, then:
+# 6. Wait ~3 minutes for Airflow's DB migration on first boot, then:
 make smoke
 ```
 
@@ -87,7 +93,7 @@ After `make smoke`, try these in order.
 
 ```bash
 make api-health
-# → {"status": "ok", "model_loaded": true, "model_version": "...", ...}
+# → {"status": "ok", "model_loaded": true, "model_version": 1, ...}
 ```
 
 **2. Make a prediction**
@@ -105,19 +111,27 @@ make mlflow-ui         # → http://localhost:5000
 make grafana-open      # → http://localhost:3000
 ```
 
-The Streamlit dashboard has six pages: Overview, Data Explorer, Features,
-Models, Predict, Drift. Click through all six.
+The Streamlit dashboard has **10 pages**: Slide Deck, Overview, Data
+Explorer, Features, Models, Predict, Forecast, Offer, Drift, Tuning.
 
-**4. Trigger a monitoring cycle end to end**
+**4. Run the full pipeline end to end**
 
 ```bash
-make drift-fire                # injects drift, clears the DAG, triggers it
+make pipeline-full     # ingestion → tuning → training → API reload (~1-1.5h)
+# or, faster:
+make pipeline-fast     # ingestion → training → API reload, no tuning (~15-25m)
+```
+
+**5. Trigger a monitoring cycle**
+
+```bash
+make drift-fire                # injects drift, clears and triggers the DAG
 sleep 60
-make airflow-states            # → should show trigger_retrain success
+make airflow-states            # → trigger_retrain should be success
 make airflow-runs DAG=training # → training DAG kicked off automatically
 ```
 
-**5. Get a full price sheet**
+**6. Get a full price sheet**
 
 ```bash
 make forecast
@@ -134,6 +148,15 @@ make smoke              # health check every service
 make logs               # tail all logs
 make logs-api SVC=api   # tail one service
 make stats              # live CPU/memory usage
+```
+
+Pipeline:
+
+```bash
+make pipeline-full      # closure engine (v2) — full tuning + 90 models
+make pipeline-fast      # legacy engine (v1) — no tuning, 45 models
+make pipeline-resume    # continue from the last failed task in each DAG
+make pipeline-tune-only # run the tuning DAG only
 ```
 
 Airflow:
@@ -153,6 +176,15 @@ make mlflow-aliases     # which version is production?
 make mlflow-runs        # last 15 runs
 ```
 
+Engine control:
+
+```bash
+make engine             # show the active engine (legacy|closure)
+make engine-v1          # switch to v1 (legacy)
+make engine-v2          # switch to v2 (closure)
+make paths              # show resolved paths for the active engine
+```
+
 Drift demo:
 
 ```bash
@@ -169,6 +201,26 @@ make help
 
 ---
 
+## Two engines, one codebase
+
+The pipeline supports two modes, selected by `training.engine` in
+`configs/pipeline.yaml`:
+
+| Engine | Paths | Families | Populations × Channels × Families | Backtest |
+|---|---|---|---|---|
+| `legacy` | `data/processed/`, `models/store/` | ridge, linear, catboost | 5 × 3 × 3 = **45** | 4-fold expanding |
+| `closure` | `data/processed/v2/`, `models/store_v2/` | naive_decay, recent_median, rolling_ridge, rolling_catboost, rolling_catboost_tuned, rolling_catboost_mono | 5 × 3 × 6 = **90** | rolling monthly origins |
+
+The closure engine adds Optuna tuning, OOF smoothed target encoding, a
+monotone-age CatBoost variant, and rule-based baselines. Every reader and
+writer resolves paths through `src/paths.py`, so switching engines is a
+single config change — `make engine-v2`.
+
+Both engines produce a **54-cell routing table** (3 generations × 3 grades
+× 3 storages × 2 channels).
+
+---
+
 ## Project layout
 
 ```
@@ -176,56 +228,26 @@ skytek-pricing-mlops/
 ├── src/                    Python package
 │   ├── api/                FastAPI service + inference logic
 │   ├── conformal/          Weighted split conformal prediction
-│   ├── routing/            Model routing table loader + selector
+│   ├── routing/            Routing table loader + selector
 │   ├── monitoring/         Drift detectors + Pushgateway pusher
+│   ├── models/             Family closures, backtest harness, encoders, tuning
 │   ├── data/               Data loading, drift injection
-│   ├── offer/              Offer evaluation logic
-│   ├── dashboard/          Streamlit app (6 pages)
+│   ├── offer/              Bulk-offer policy engine
+│   ├── dashboard/          Streamlit app (10 pages)
 │   ├── config.py           YAML config loader
-│   └── storage.py          Path helper for data/models/reports
-├── pipelines/              Training pipeline stages
-│   ├── load.py             raw → interim
-│   ├── preprocess.py       interim → processed
-│   ├── features.py         feature engineering
-│   ├── train.py            per-segment model fitting
-│   ├── route.py            build routing table
-│   ├── evaluate.py         backtest the routing table
-│   └── promote.py          set MLflow production alias
-├── scripts/                CLI entry points
-│   ├── run_pipeline.py     orchestrate stages locally
-│   ├── verify_offline.py   end-to-end offline check
-│   ├── drift_demo.py       inject drift into a window
-│   ├── prepare_windows.py  reference + current window split
-│   ├── run_detection.py    drift detectors + pushgateway push
-│   └── ...
-├── dags/                   Airflow DAG definitions
-│   ├── ingestion_dag.py
-│   ├── training_dag.py
-│   └── inference_monitoring_dag.py
+│   ├── paths.py            Engine-aware path resolver
+│   └── storage.py          Low-level file helpers
+├── pipelines/              Pipeline stages
+│   ├── load.py / preprocess.py / features.py
+│   ├── train.py / train_v2.py
+│   ├── route.py / evaluate.py / promote.py
+│   └── tune_v2.py
+├── scripts/                CLI + helpers (run_pipeline, drift_demo, wait_for_dag, ...)
+├── dags/                   Airflow DAG definitions (4)
 ├── configs/                YAML configuration
-│   ├── schema.yaml         column types + validation rules
-│   ├── pipeline.yaml       runtime paths, review thresholds
-│   ├── models.yaml         per-family hyperparameters
-│   ├── routing.yaml        routing rules + fallbacks
-│   ├── drift_thresholds.yaml
-│   └── offers/             sample offer configs
-├── infrastructure/         Docker + provisioning
-│   ├── docker/airflow/     Airflow image
-│   ├── docker/mlflow/      MLflow image
-│   ├── docker/prometheus/  Scrape config + alert rules
-│   ├── grafana/            Provisioned datasources + dashboards
-│   └── init/init-db.sql    Postgres bootstrap
+├── infrastructure/         Docker + Prometheus + Grafana + Postgres init
 ├── data/                   Data artifacts (gitignored)
-│   ├── raw/
-│   ├── interim/
-│   ├── processed/
-│   └── windows/
-├── models/                 Trained model artifacts (gitignored)
-│   ├── store/              one .joblib per segment
-│   ├── routing_table.json
-│   ├── conformal_q.json
-│   └── promotion_state.json
-├── reports/                Generated reports (gitignored)
+├── models/                 Model artifacts (gitignored)
 ├── docker-compose.yml      8-service definition
 ├── Makefile                Command interface (source of truth)
 ├── workflow.md             Day-to-day operating manual
@@ -242,13 +264,11 @@ skytek-pricing-mlops/
 |---|---|
 | `workflow.md` | Day-to-day commands, troubleshooting recipes |
 | `architecture.md` | Component map, data flow, design rationale |
-| `documentation.md` | Full reference: configs, pipeline stages, DAGs, monitoring |
+| `documentation.md` | Full reference: configs, stages, DAGs, monitoring |
 
 ---
 
 ## Running on a different machine
-
-The repo is self-contained. On a new machine:
 
 ```bash
 git clone https://github.com/mshoush/skytek-pricing-mlops.git
@@ -257,7 +277,7 @@ make setup      # installs uv, Python 3.11, deps, writes .env with AIRFLOW_UID
 make verify     # sanity check without Docker
 make pipeline   # generate the demo dataset + train models on the host
 make rebuild    # build all 4 custom images and start 8 services
-sleep 2m        # Airflow needs ~2 min for its first DB migration
+sleep 3m        # Airflow needs ~3 min for its first DB migration
 make smoke
 ```
 
@@ -265,8 +285,8 @@ make smoke
 runs on the local machine.
 
 The only machine-specific bit is `AIRFLOW_UID`, which `make setup` sets to
-`$(id -u)`. This is why the container can write to the bind-mounted `data/`
-directory: the container user and host user share a UID.
+`$(id -u)` — that's why the container can write to the bind-mounted `data/`
+directory.
 
 ---
 
@@ -278,7 +298,7 @@ Every push to `main` runs three jobs (`.github/workflows/ci.yml`):
 |---|---|---|
 | `lint-and-test` | ~2 min | ruff violations, broken YAML configs, test regressions |
 | `pipeline-verify` | ~5 min | end-to-end pipeline failures (no Docker) |
-| `docker-build` | ~12 min | Dockerfile regressions |
+| `docker-build` | ~10 min | Dockerfile regressions (uses `free-disk-space` + an nccl stub) |
 
 No secrets required. See the badge at the top for current status.
 

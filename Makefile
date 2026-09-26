@@ -32,6 +32,8 @@ TAIL        ?= 200
 .DEFAULT_GOAL := help
 
 .PHONY: help \
+        pipeline-resume \
+        engine engine-set engine-v1 engine-v2 paths \
         pipeline-full pipeline-fast pipeline-tune-only pipeline-train-only \
         setup setup-uv setup-python setup-env sync lock upgrade clean-env \
         env-setup env-check \
@@ -59,6 +61,34 @@ TAIL        ?= 200
 # =============================================================================
 # HELP
 # =============================================================================
+# ---- engine control --------------------------------------------------------
+ENGINE ?= closure
+
+engine:
+	@grep "^  engine:" configs/pipeline.yaml || echo "engine not set"
+
+engine-set:
+	@test -n "$(ENGINE)" || (echo "Usage: make engine-set ENGINE=legacy|closure"; exit 1)
+	@sed -i 's/^  engine:.*/  engine: $(ENGINE)/' configs/pipeline.yaml
+	@grep "^  engine:" configs/pipeline.yaml
+	@echo "Note: run 'make recreate-api' to make the API pick up the new store"
+
+engine-v1:
+	@$(MAKE) --no-print-directory engine-set ENGINE=legacy
+
+engine-v2:
+	@$(MAKE) --no-print-directory engine-set ENGINE=closure
+
+paths:                       ## Show resolved paths for the active engine
+	@$(UV_RUN) python -c "\
+from src import paths; \
+print('engine:       ', paths.engine()); \
+print('is_v2:        ', paths.is_v2()); \
+print('evidence_csv: ', paths.evidence_csv()); \
+print('oos_parquet:  ', paths.oos_parquet()); \
+print('model_store:  ', paths.model_store()); \
+"
+
 help:
 	@echo ""
 	@echo "  Skytek Pricing MLOps"
@@ -72,6 +102,13 @@ help:
 	@echo "    make env-setup          Create .env from .env.example (+AIRFLOW_UID)"
 	@echo "    make env-check          Verify .env contains every required var"
 	@echo "    make clean-env          Remove .venv and re-sync"
+	@echo ""
+	@echo "  Pipeline (Docker, one-shot)"
+	@echo "    make pipeline-full      Ingestion -> tuning -> training -> API reload (closure/v2)"
+	@echo "    make pipeline-fast      Ingestion -> training -> API reload, no tuning (legacy/v1)"
+	@echo "    make engine-v2          Switch to v2 (closure) engine"
+	@echo "    make engine-v1          Switch to v1 (legacy) engine"
+	@echo "    make paths              Show resolved paths for the active engine"
 	@echo ""
 	@echo "  Stack (Docker)"
 	@echo "    make up                 Bring the stack up (uses cached images)"
@@ -323,28 +360,36 @@ pipeline-tune:
 
 tune: pipeline-tune
 
-pipeline-full:                       ## Ingestion → tuning → training → reload
+pipeline-resume:                     ## Resume each DAG from its last failed task
 	@echo "======================================================================"
-	@echo "  Full pipeline: ingestion → tuning → training → API reload"
-	@echo "  ETA: ~4-5 hours (tuning dominates)"
+	@echo "  Resume: continue from the last failed task in each DAG"
+	@echo "  Skips already-successful tasks"
 	@echo "======================================================================"
+	@for dag in ingestion tuning training; do \
+	  echo ""; \
+	  echo ">>> RESUMING: $$dag"; \
+	  $(COMPOSE) exec -T airflow bash /opt/airflow/scripts/resume_dag.sh $$dag $(PIPELINE_TIMEOUT_MINS) $(PIPELINE_POLL_INTERVAL) || exit 1; \
+	done
+	@$(MAKE) --no-print-directory _reload-api
+	@$(MAKE) --no-print-directory _pipeline-report
+
+pipeline-full:                       ## Ingestion -> tuning -> training -> API reload (closure/v2)
+	@echo "======================================================================"
+	@echo "  Full pipeline (closure engine): ingestion -> tuning -> training -> API reload"
+	@echo "  ETA: ~1-1.5 hours"
+	@echo "======================================================================"
+	@$(MAKE) --no-print-directory engine-set ENGINE=$(or $(ENGINE),closure)
 	@$(MAKE) --no-print-directory _pipeline-orchestrate \
 		DAGS="ingestion tuning training"
 	@$(MAKE) --no-print-directory _reload-api
 	@$(MAKE) --no-print-directory _pipeline-report
 
-pipeline-fast:                       ## Ingestion → training → reload (skip tuning)
+pipeline-fast:                       ## Ingestion -> training -> API reload, no tuning (legacy/v1)
 	@echo "======================================================================"
-	@echo "  Fast pipeline: ingestion → training → API reload"
-	@echo "  Uses existing data/processed/v2/tuned_params.json if present;"
-	@echo "  falls back to fixed params from configs/models.yaml otherwise."
-	@echo "  ETA: ~1-2 hours"
+	@echo "  Fast pipeline (legacy engine): ingestion -> training -> API reload"
+	@echo "  Skips the tuning step. ETA: ~15-25 min"
 	@echo "======================================================================"
-	@if [ -f data/processed/v2/tuned_params.json ]; then \
-	    echo "  ✓ using tuned params ($$(python3 -c \"import json; print(len(json.load(open('data/processed/v2/tuned_params.json'))))\" ) combos)"; \
-	else \
-	    echo "  ⚠ no tuned_params.json — models will use fixed configs"; \
-	fi
+	@$(MAKE) --no-print-directory engine-set ENGINE=$(or $(ENGINE),legacy)
 	@$(MAKE) --no-print-directory _pipeline-orchestrate \
 		DAGS="ingestion training"
 	@$(MAKE) --no-print-directory _reload-api
@@ -600,7 +645,7 @@ grafana-open:
 # =============================================================================
 
 drift-demo:
-	INJECT_DRIFT=true DRIFT_SCENARIO=$(SCENARIO) $(PY) scripts/drift_demo.py
+	INJECT_DRIFT=true DRIFT_SCENARIO=$(SCENARIO) PUSHGATEWAY_URL=http://localhost:9091 $(PY) scripts/drift_demo.py
 
 drift-disable:
 	INJECT_DRIFT=false $(PY) scripts/drift_demo.py --disable
@@ -642,12 +687,22 @@ db-tables:
 # =============================================================================
 
 data-clean clean:
-	rm -rf data/raw/* data/interim/* data/processed/* data/windows/* \
-	       models/* reports/* mlruns
+	rm -rf data/raw/* data/interim/* data/processed/* data/processed/v2/* data/windows/*
+	rm -rf models/store/* models/store_v2/* reports/* mlruns 2>/dev/null || true
+	rm -f data/routing_table.json data/promotion_state.json
+	rm -f models/routing_table.json models/conformal_q.json models/promotion_state.json
+	@echo "cleaned (v1 + v2 artifacts)"
+
 
 data-reset:
-	rm -rf data mlruns
-	mkdir -p data/{raw,interim,processed,windows} models/store reports
+	rm -rf data models mlruns
+	mkdir -p data/{raw,interim,processed,processed/v2,windows} models/{store,store_v2} reports
+	touch data/raw/.gitkeep data/interim/.gitkeep data/processed/.gitkeep \
+	      data/processed/v2/.gitkeep data/windows/.gitkeep \
+	      models/.gitkeep models/store/.gitkeep models/store_v2/.gitkeep \
+	      reports/.gitkeep
+	@echo "reset directory structure (v1 + v2)"
+
 
 reports-clean:
 	rm -rf reports/*

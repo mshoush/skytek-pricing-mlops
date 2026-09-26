@@ -16,7 +16,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from src import config, storage
+from src import config, paths, storage
 from src.conformal import weighted as conformal
 from src.routing import selector
 
@@ -75,12 +75,14 @@ class Service:
         Both can coexist: we load whichever directory exists, preferring
         v2 when both are present.
         """
-        v2 = MODELS_DIR / "store_v2"
-        v1 = MODELS_DIR / "store"
-
-        store = v2 if v2.exists() and any(v2.glob("*.joblib")) else v1
+        store = paths.model_store()
         if not store.exists():
-            return
+            # fall back to the opposite store if the preferred one is empty
+            alt = MODELS_DIR / ("store" if paths.is_v2() else "store_v2")
+            if alt.exists() and any(alt.glob("*.joblib")):
+                store = alt
+            else:
+                return
         self._loaded_store = str(store)
 
         for f in store.glob("*.joblib"):

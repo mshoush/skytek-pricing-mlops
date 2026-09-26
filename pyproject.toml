@@ -20,6 +20,7 @@ dependencies = [
     "requests>=2.31",
     "prometheus-client>=0.19",
     "python-dotenv>=1.0",
+    "prometheus-fastapi-instrumentator>=8.1.0",
 ]
 
 [project.optional-dependencies]

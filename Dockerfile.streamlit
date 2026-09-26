@@ -32,6 +32,9 @@ RUN pip install --no-cache-dir -e ".[boosting,api,dashboard]" || \
 # pyarrow for parquet, needed by the EDA pages
 RUN pip install --no-cache-dir "pyarrow>=15"
 
+# statsmodels — used by plotly.express trendline="ols" on the Features page
+RUN pip install --no-cache-dir "statsmodels>=0.14,<0.15"
+
 COPY src ./src
 COPY pipelines ./pipelines
 COPY configs ./configs

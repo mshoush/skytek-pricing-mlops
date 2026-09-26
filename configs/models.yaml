@@ -10,26 +10,6 @@ families:
     class: LinearRegression
     params: {}
     complexity: 2
-  lightgbm:
-    module: lightgbm
-    class: LGBMRegressor
-    params:
-      n_estimators: 400
-      learning_rate: 0.05
-      num_leaves: 31
-      min_child_samples: 20
-      verbose: -1
-    complexity: 3
-  xgboost:
-    module: xgboost
-    class: XGBRegressor
-    params:
-      n_estimators: 400
-      learning_rate: 0.05
-      max_depth: 6
-      subsample: 0.9
-      verbosity: 0
-    complexity: 4
   catboost:
     module: catboost
     class: CatBoostRegressor

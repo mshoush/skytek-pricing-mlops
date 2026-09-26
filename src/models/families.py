@@ -211,7 +211,13 @@ def make_catboost_monotone_fit_predict(params, features,
         kwargs = {"random_seed": RANDOM_STATE,
                   "allow_writing_files": False,
                   "monotone_constraints": mc}
-        kwargs.update(params)
+        # `params` may contain pipeline metadata (monotone_feature,
+        # monotone_direction) that is not a valid CatBoost kwarg.
+        # Filter to the keys CatBoost actually accepts.
+        for k, v in params.items():
+            if k in ("monotone_feature", "monotone_direction"):
+                continue
+            kwargs[k] = v
         kwargs.setdefault("verbose", 0)
         model = CatBoostRegressor(**kwargs)
         model.fit(train_df[feats], train_df["log_price"],

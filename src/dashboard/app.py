@@ -33,12 +33,14 @@ from _pages import (
     offer,
     overview,
     predict,
+    slide_deck,
     tuning,
 )
 
 st.set_page_config(page_title="Skytek Pricing", page_icon="✈️", layout="wide")
 
 PAGES = {
+    "🎞️ Slide Deck":      slide_deck.render,
     "📊 Overview":       overview.render,
     "🔍 Data Explorer":  data_explorer.render,
     "🧪 Features":       features.render,

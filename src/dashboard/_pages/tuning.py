@@ -1,137 +1,224 @@
-"""Tuning page — Optuna results from the checkpoint and from MLflow.
+"""Tuning page — interactive visualisations of the Optuna studies.
 
-Two sections:
-    1. Progress checkpoint — reads data/processed/v2/tuned_params.json
-       via the API's /tuning-status endpoint.
-    2. Leaderboard — queries the MLflow tuning experiment via the API's
-       /tuning-leaderboard endpoint and shows a sorted table of studies.
+Three views:
+    1. Leaderboard bar chart   — every study, sorted by MAE, colored by family
+    2. Heatmap                 — population × channel grid, one subplot per family
+    3. Hyperparameter explorer — scatter of hyperparameter vs MAE (CatBoost only)
+
+Plus a small checkpoint summary (reads data/processed/v2/tuned_params.json).
 """
 from __future__ import annotations
 
 import json
 
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 from lib import DATA_ROOT, api_get
 
-
-# ---------------------------------------------------------------------------
-# Section 1 — checkpoint progress
-# ---------------------------------------------------------------------------
-def _render_checkpoint_section() -> dict | None:
-    st.subheader("Checkpoint progress")
-    st.caption(
-        "The `tuning` Airflow DAG writes `data/processed/v2/tuned_params.json` "
-        "as each study completes. `pipelines/train_v2` consumes this file "
-        "when fitting the `rolling_ridge` and `rolling_catboost_tuned` "
-        "families."
-    )
-
-    status = api_get("/tuning-status")
-    if not status or status.get("status") == "not_run":
-        # fall back to local file read
-        fp = DATA_ROOT / "processed" / "v2" / "tuned_params.json"
-        if fp.exists():
-            state = json.loads(fp.read_text())
-            status = {
-                "status": "ready",
-                "combos": len(state),
-                "ridges": sum(1 for v in state.values() if v.get("ridge")),
-                "catboosts": sum(1 for v in state.values() if v.get("catboost")),
-                "paths": list(state.keys()),
-            }
-        else:
-            st.info(
-                "No tuning results yet. Run `make tune` or wait for the "
-                "weekly `tuning` Airflow DAG to fire."
-            )
-            return None
-
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Combinations tuned", status["combos"])
-    c2.metric("Ridge studies",      status["ridges"])
-    c3.metric("CatBoost studies",   status["catboosts"])
-
-    return status
+CHANNELS = ("B2B", "B2C", "Combined")
 
 
 # ---------------------------------------------------------------------------
-# Section 2 — MLflow leaderboard
+# Data loading
 # ---------------------------------------------------------------------------
-def _flatten_leaderboard(rows: list[dict]) -> pd.DataFrame:
-    """Turn the leaderboard rows into a flat table for display."""
+def _flatten(rows: list[dict]) -> pd.DataFrame:
     flat = []
     for r in rows:
         entry = {
             "study":      r["run_name"],
-            "population": r["population"],
-            "family":     r["family"],
-            "best_value": r["best_value"],
+            "population": r.get("population", "?"),
+            "channel":    r.get("channel", "?"),
+            "family":     r.get("family", "?"),
+            "mae":        r.get("best_value"),
         }
         for k, v in (r.get("best_params") or {}).items():
-            if isinstance(v, float):
-                entry[k] = round(v, 6)
-            else:
-                entry[k] = v
+            entry[k] = round(v, 6) if isinstance(v, float) else v
         flat.append(entry)
     df = pd.DataFrame(flat)
+    df = df.dropna(subset=["mae"]).sort_values("mae").reset_index(drop=True)
     return df
 
 
-def _render_leaderboard_section() -> None:
-    st.subheader("MLflow leaderboard")
-    st.caption(
-        "Every Optuna study logs to MLflow as a parent run with 20 nested "
-        "trial runs. This table pulls the winning params and best MAE for "
-        "each study. Full trial histories: "
-        "[http://localhost:5000](http://localhost:5000) → experiment "
-        "`skytek_pricing_tuning`."
-    )
-
+def _load() -> tuple[pd.DataFrame | None, str | None]:
     lb = api_get("/tuning-leaderboard")
     if not lb or lb.get("status") != "ok":
-        st.info(
-            f"Leaderboard unavailable (`{lb.get('status', 'no response') if lb else 'no response'}`). "
-            "The MLflow tracking server may not be reachable from the API "
-            "container."
-        )
-        return
-
+        return None, (lb or {}).get("status", "no response")
     rows = lb.get("rows") or []
     if not rows:
-        st.info(
-            "No tuning studies logged yet. The experiment "
-            "`skytek_pricing_tuning` will populate as soon as the tuning "
-            "DAG starts producing studies."
-        )
+        return None, "empty"
+    return _flatten(rows), None
+
+
+def _checkpoint_summary() -> dict | None:
+    """Read the checkpoint file for the progress cards."""
+    s = api_get("/tuning-status")
+    if s and s.get("status") == "ready":
+        return s
+    fp = DATA_ROOT / "processed" / "v2" / "tuned_params.json"
+    if not fp.exists():
+        return None
+    try:
+        state = json.loads(fp.read_text())
+    except Exception:
+        return None
+    return {
+        "combos":    len(state),
+        "ridges":    sum(1 for v in state.values() if v.get("ridge")),
+        "catboosts": sum(1 for v in state.values() if v.get("catboost")),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Views
+# ---------------------------------------------------------------------------
+def _render_summary(df: pd.DataFrame) -> None:
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Studies",   len(df))
+    c2.metric("Best MAE",  f"€{df['mae'].min():.2f}")
+    c3.metric("Median MAE",f"€{df['mae'].median():.2f}")
+    c4.metric("Worst MAE", f"€{df['mae'].max():.2f}")
+
+
+def _render_bar(df: pd.DataFrame, family_filter: list[str]) -> None:
+    sub = df[df["family"].isin(family_filter)].copy()
+    if sub.empty:
+        st.info("No studies match the current filter.")
         return
 
-    df = _flatten_leaderboard(rows)
-
-    # filters
-    c1, c2 = st.columns(2)
-    pop_options = sorted(df["population"].dropna().unique())
-    fam_options = sorted(df["family"].dropna().unique())
-    pops = c1.multiselect("Population", pop_options, default=pop_options)
-    fams = c2.multiselect("Family",     fam_options, default=fam_options)
-
-    view = df[df["population"].isin(pops) & df["family"].isin(fams)]
-
-    st.dataframe(
-        view.style.format({"best_value": "{:.2f}"}, na_rep="—"),
-        use_container_width=True,
-        hide_index=True,
+    # build a readable label
+    sub["label"] = (
+        sub["population"] + " / " + sub["channel"]
+        + "  ·  " + sub["family"]
     )
 
-    # quick stats
-    st.caption(
-        f"{len(view)} studies shown · "
-        f"best MAE: €{view['best_value'].min():.2f} · "
-        f"worst MAE: €{view['best_value'].max():.2f}"
+    # params as a hover string
+    param_cols = [c for c in sub.columns
+                  if c not in ("study", "population", "channel",
+                               "family", "mae", "label")]
+    def _fmt_row(r):
+        bits = [f"{c}={r[c]}" for c in param_cols if pd.notna(r.get(c))]
+        return "<br>".join(bits) or "—"
+    sub["params_str"] = sub.apply(_fmt_row, axis=1)
+
+    sub = sub.sort_values("mae")
+    fig = px.bar(
+        sub, x="mae", y="label", orientation="h",
+        color="family",
+        hover_data={"mae": ":.2f", "params_str": True,
+                    "population": True, "channel": True, "study": True},
+        labels={"mae": "MAE (EUR)", "label": "", "family": "family"},
+        title="Every study, sorted by best MAE (lower is better)",
+    )
+    fig.update_traces(
+        customdata=sub[["params_str", "study"]].values,
+        hovertemplate=(
+            "<b>%{y}</b><br>"
+            "MAE: €%{x:.2f}<br>"
+            "Params: %{customdata[0]}<br>"
+            "Run: %{customdata[1]}<extra></extra>"
+        ),
+    )
+    fig.update_layout(
+        height=max(320, 24 * len(sub)),
+        margin={"l": 200, "r": 40, "t": 60, "b": 40},
+        showlegend=True,
+        yaxis={"autorange": "reversed"},
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def _render_heatmap(df: pd.DataFrame) -> None:
+    families = sorted(df["family"].unique())
+    if not families:
+        return
+
+    tabs = st.tabs([f"MAE · {f}" for f in families])
+    for fam, tab in zip(families, tabs, strict=False):
+        with tab:
+            sub = df[df["family"] == fam].copy()
+            if sub.empty:
+                st.info(f"No {fam} studies.")
+                continue
+
+            pivot = sub.pivot_table(
+                index="population", columns="channel",
+                values="mae", aggfunc="min",
+            )
+            # stable ordering
+            pops = [p for p in ["Gen8", "Gen10", "Gen11", "Gen11_B", "AllGen"]
+                    if p in pivot.index] + [p for p in pivot.index
+                                            if p not in ("Gen8", "Gen10",
+                                                         "Gen11", "Gen11_B",
+                                                         "AllGen")]
+            cols = [c for c in CHANNELS if c in pivot.columns] + \
+                   [c for c in pivot.columns if c not in CHANNELS]
+            pivot = pivot.reindex(index=pops, columns=cols)
+
+            fig = px.imshow(
+                pivot, text_auto=".1f", aspect="auto",
+                color_continuous_scale="RdYlGn_r",
+                labels={"color": "MAE (EUR)"},
+                title=f"{fam} — best MAE per (population, channel)",
+            )
+            fig.update_layout(
+                height=60 + 60 * len(pops),
+                margin={"l": 100, "r": 40, "t": 60, "b": 60},
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+            # best-cell annotation
+            best_cell = pivot.stack().idxmin()
+            best_val = float(pivot.stack().min())
+            st.caption(
+                f"Best cell: **{best_cell[0]} × {best_cell[1]}** "
+                f"@ €{best_val:.2f}"
+            )
+
+
+def _render_hyperparameter_scatter(df: pd.DataFrame) -> None:
+    cb = df[df["family"].str.contains("catboost", case=False, na=False)].copy()
+    if cb.empty:
+        st.info("No CatBoost studies to explore.")
+        return
+
+    param_cols = [c for c in cb.columns
+                  if c not in ("study", "population", "channel",
+                               "family", "mae")]
+    if not param_cols:
+        st.info("No hyperparameters recorded for CatBoost studies.")
+        return
+
+    col_x, col_c = st.columns([3, 1])
+    x_param = col_x.selectbox("Hyperparameter", param_cols, key="tune_x")
+    color_by = col_c.selectbox(
+        "Color by", ["population", "channel", "family"],
+        key="tune_color",
     )
 
-    with st.expander("Raw JSON"):
-        st.json(rows)
+    fig = px.scatter(
+        cb, x=x_param, y="mae", color=color_by,
+        hover_data={"study": True, "mae": ":.2f",
+                    **{p: True for p in param_cols if p != x_param}},
+        labels={"mae": "MAE (EUR)", x_param: x_param},
+        title=f"MAE vs {x_param} (CatBoost studies)",
+    )
+    fig.update_traces(marker={"size": 12, "line": {"width": 1, "color": "white"}})
+    fig.update_layout(height=420,
+                      margin={"l": 60, "r": 40, "t": 60, "b": 60})
+    st.plotly_chart(fig, use_container_width=True)
+
+    # winner
+    winner = cb.sort_values("mae").iloc[0]
+    with st.expander("Winning CatBoost configuration", expanded=False):
+        st.json({
+            "study":      winner["study"],
+            "population": winner["population"],
+            "channel":    winner["channel"],
+            "mae":        round(float(winner["mae"]), 2),
+            "params":     {p: float(winner[p]) if isinstance(winner[p], int | float) else winner[p]
+                           for p in param_cols},
+        })
 
 
 # ---------------------------------------------------------------------------
@@ -140,20 +227,51 @@ def _render_leaderboard_section() -> None:
 def render() -> None:
     st.header("Tuning")
     st.caption(
-        "Optuna + Hyperband hyperparameter search for each "
-        "(population, channel, family) over the rolling backtest. Results "
-        "feed the training pipeline's `rolling_ridge`, "
-        "`rolling_catboost_tuned`, and `rolling_catboost_mono` families."
+        "Interactive view of the Optuna studies driving the training pipeline. "
+        "Hyperparameters are chosen per (population, channel) and consumed by "
+        "the `rolling_ridge`, `rolling_catboost_tuned`, and "
+        "`rolling_catboost_mono` families."
     )
 
-    _render_checkpoint_section()
-    st.divider()
-    _render_leaderboard_section()
+    # progress cards
+    cp = _checkpoint_summary()
+    if cp:
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Combinations tuned", cp.get("combos", 0))
+        c2.metric("Ridge studies",      cp.get("ridges", 0))
+        c3.metric("CatBoost studies",   cp.get("catboosts", 0))
+        st.divider()
 
+    # leaderboard data
+    df, err = _load()
+    if df is None:
+        st.info(
+            f"Leaderboard unavailable (`{err}`). "
+            "The MLflow tracking server must be reachable from the API "
+            "container and the `skytek_pricing_tuning` experiment must have "
+            "completed studies."
+        )
+        return
+
+    _render_summary(df)
     st.divider()
-    st.caption(
-        "The `tuning` Airflow DAG runs weekly (Sunday 03:00 UTC). "
-        "Set `TUNING_HOST_DISPATCH=true` in the airflow service env to "
-        "have the DAG orchestrate a host-side `make tune` instead of "
-        "running the sweep on the airflow container's CPU."
-    )
+
+    # filter
+    c1, c2 = st.columns(2)
+    fams = sorted(df["family"].unique())
+    sel_fams = c1.multiselect("Family", fams, default=fams)
+    pops = sorted(df["population"].unique())
+    sel_pops = c2.multiselect("Population", pops, default=pops)
+    df = df[df["population"].isin(sel_pops)]
+
+    st.subheader("Leaderboard")
+    _render_bar(df, sel_fams)
+
+    st.subheader("Population × channel grid")
+    _render_heatmap(df[df["family"].isin(sel_fams)])
+
+    st.subheader("Hyperparameter explorer")
+    _render_hyperparameter_scatter(df[df["family"].isin(sel_fams)])
+
+    with st.expander("Raw data", expanded=False):
+        st.dataframe(df, use_container_width=True, hide_index=True)
