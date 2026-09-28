@@ -74,7 +74,7 @@ ax2.tick_params(axis="y", length=0)
 ax2.set_title("Generation-level trend (last 3 months)",
               fontsize=10.5, loc="left", pad=8, color="#333")
 
-for b, v in zip(bars, vals):
+for b, v in zip(bars, vals, strict=False):
     ax2.text(v - 0.7, b.get_y() + b.get_height() / 2,
              f"{v}%", va="center", ha="right",
              fontsize=11, fontweight="bold", color="#333")
@@ -84,7 +84,10 @@ ax2.set_xlim(min(vals) * 1.30, 3)
 # ---- Bottom: shared legend ------------------------------------------------
 legend_ax = fig.add_subplot(gs[1, :])
 legend_ax.axis("off")
-handles = [Patch(facecolor=c, label=f"{l}  —  {n}") for l, n, c in VERDICTS]
+handles = [
+    Patch(facecolor=color, label=f"{label}  —  {count}")
+    for label, count, color in VERDICTS
+]
 legend_ax.legend(handles=handles, loc="center", ncol=3,
                  frameon=False, fontsize=10)
 

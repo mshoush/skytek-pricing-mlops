@@ -94,6 +94,35 @@ def _predict_catboost(bundle: dict, row: dict) -> float:
 
     return float(model.predict(X)[0])
 
+def _predict_rolling_ridge(bundle: dict, row: dict) -> float:
+    """Return log1p-price. Handles both bundle shapes:
+       - legacy engine: keys = {model, encoder, num_cols, feature_columns}
+       - v2/closure:    keys = {model, encoder, num_cols, cat_cols, feature_columns}
+    """
+    model = bundle["model"]
+    enc = bundle.get("encoder")
+
+    num_cols = bundle.get("num_cols") or bundle.get("numerical") or []
+    cat_cols = bundle.get("cat_cols") or bundle.get("categorical") or []
+    feature_columns = bundle.get("feature_columns") or (num_cols + cat_cols)
+
+    if not num_cols and not cat_cols:
+        raise ValueError(
+            f"rolling_ridge bundle has no feature columns; "
+            f"keys={sorted(bundle.keys())}"
+        )
+
+    num_frame = pd.DataFrame([{c: row.get(c, 0.0) for c in num_cols}]).astype(float)
+
+    if enc is not None and cat_cols:
+        enc_frame = enc.transform(pd.DataFrame([{c: row.get(c) for c in cat_cols}]))
+        X = pd.concat([num_frame, enc_frame], axis=1)
+    else:
+        X = num_frame
+
+    X = X.reindex(columns=feature_columns, fill_value=0.0)
+    return float(model.predict(X.values)[0])
+
 def _predict_ridge_linear(bundle, row):
     return _predict_sklearn_bundle(bundle, row)
 
