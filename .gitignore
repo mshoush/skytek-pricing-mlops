@@ -79,3 +79,7 @@ artifacts/
 !README.md
 !README.MD
 !Readme.md
+
+
+# Scratch / test notebooks — not part of the deliverable
+notebook/skytek_pricing_test.ipynb

@@ -47,6 +47,12 @@ def _fetch_forecast(month: str) -> pd.DataFrame | None:
         "flagged_model":     "flagged",
     })
 
+    # Coerce numeric columns — the API may return them as strings, and any
+    # nulls would otherwise force the whole column to object dtype.
+    for c in ("predicted", "lo", "hi", "recent_mean", "recent_n", "delta_pct"):
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+
     # Downstream code refers to `channel`; keep it as an alias of customer_type
     df["channel"] = df["customer_type"]
     df["recent_median"] = df["recent_mean"]

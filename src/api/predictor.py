@@ -50,21 +50,6 @@ def _predict_recent_median(bundle: dict, row: dict) -> float:
     """Return a price in EUR (not log)."""
     return float(max(row["seg_roll_3m_median"], 0.0))
 
-
-def _predict_rolling_ridge(bundle: dict, row: dict) -> float:
-    """Return the log1p-price prediction (caller expm1's it)."""
-    model = bundle["model"]
-    enc = bundle["encoder"]
-    num_cols = bundle["num_cols"]
-    feature_columns = bundle["feature_columns"]
-
-    num_frame = pd.DataFrame([{c: row.get(c, 0.0) for c in num_cols}]).astype(float)
-    enc_frame = enc.transform(pd.DataFrame([{c: row.get(c) for c in enc.cats}]))
-
-    X = pd.concat([num_frame, enc_frame], axis=1)
-    X = X.reindex(columns=feature_columns, fill_value=0.0)
-    return float(model.predict(X.values)[0])
-
 def _predict_sklearn_bundle(bundle: dict, row: dict) -> float:
     """Shared helper for bundles with {model, numerical, categorical}.
     The fitted pipeline handles encoding internally."""
@@ -76,10 +61,38 @@ def _predict_sklearn_bundle(bundle: dict, row: dict) -> float:
             X[c] = X[c].astype(str)
     return float(model.predict(X)[0])
 
+def _predict_catboost(bundle: dict, row: dict) -> float:
+    """Return log1p-price. Handles both bundle shapes:
 
-def _predict_catboost(bundle, row):
-    return _predict_sklearn_bundle(bundle, row)
+    - legacy engine: keys = {model, numerical, categorical}
+    - v2/closure:    keys = {model, num_cols, cat_cols, feature_columns,
+                             encoder}
+    """
+    model = bundle["model"]
 
+    # --- pick the feature columns from whichever shape this is ---
+    if "numerical" in bundle or "categorical" in bundle:
+        num = bundle.get("numerical") or []
+        cat = bundle.get("categorical") or []
+        cols = num + cat
+    else:
+        # v2 / closure bundle
+        num = bundle.get("num_cols") or []
+        cat = bundle.get("cat_cols") or []
+        cols = bundle.get("feature_columns") or (num + cat)
+
+    if not cols:
+        raise ValueError(
+            f"catboost bundle has no feature columns; "
+            f"keys={sorted(bundle.keys())}"
+        )
+
+    X = pd.DataFrame([{c: row.get(c) for c in cols}])
+    for c in cat:
+        if c in X.columns:
+            X[c] = X[c].astype(str)
+
+    return float(model.predict(X)[0])
 
 def _predict_ridge_linear(bundle, row):
     return _predict_sklearn_bundle(bundle, row)
