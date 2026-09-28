@@ -16,8 +16,8 @@ _FAMILY_ALIASES = {
     "naive_decay":            "NaiveDecay",
     "recent_median":          "RecentMedian",
     "rolling_ridge":          "RollingTrendRegression",
-    "ridge":                  "RollingTrendRegression",   # new
-    "linear":                 "RollingTrendRegression",   # new
+    "ridge":                  "RidgeLinear",               # ← changed
+    "linear":                 "RidgeLinear",               # ← changed
     "rolling_catboost":       "CatBoost",
     "rolling_catboost_tuned": "CatBoost",
     "rolling_catboost_mono":  "CatBoost_MonotonicAge",
@@ -65,16 +65,24 @@ def _predict_rolling_ridge(bundle: dict, row: dict) -> float:
     X = X.reindex(columns=feature_columns, fill_value=0.0)
     return float(model.predict(X.values)[0])
 
-
-def _predict_catboost(bundle: dict, row: dict) -> float:
-    """Return the log1p-price prediction (caller expm1's it)."""
+def _predict_sklearn_bundle(bundle: dict, row: dict) -> float:
+    """Shared helper for bundles with {model, numerical, categorical}.
+    The fitted pipeline handles encoding internally."""
     model = bundle["model"]
-    feature_columns = bundle["feature_columns"]
-    X = _row_to_frame(row, feature_columns)
-    for c in bundle.get("cat_cols", []):
+    cols = bundle.get("numerical", []) + bundle.get("categorical", [])
+    X = pd.DataFrame([{c: row.get(c) for c in cols}])
+    for c in bundle.get("categorical", []):
         if c in X.columns:
             X[c] = X[c].astype(str)
     return float(model.predict(X)[0])
+
+
+def _predict_catboost(bundle, row):
+    return _predict_sklearn_bundle(bundle, row)
+
+
+def _predict_ridge_linear(bundle, row):
+    return _predict_sklearn_bundle(bundle, row)
 
 
 def bundle_predict(bundle: dict, row: dict) -> float:
@@ -87,8 +95,9 @@ def bundle_predict(bundle: dict, row: dict) -> float:
     elif family == "RecentMedian":
         price = _predict_recent_median(bundle, row)
     elif family == "RollingTrendRegression":
-        # model outputs log1p(price); invert with expm1
         price = float(np.expm1(_predict_rolling_ridge(bundle, row)))
+    elif family == "RidgeLinear":                          # ← new
+        price = float(np.expm1(_predict_ridge_linear(bundle, row)))
     elif family in ("CatBoost", "CatBoost_MonotonicAge"):
         price = float(np.expm1(_predict_catboost(bundle, row)))
     else:

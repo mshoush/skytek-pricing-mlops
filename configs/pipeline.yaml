@@ -11,7 +11,7 @@ forecast:
   - Grade C
 
 training:
-  engine: closure
+  engine: legacy
   populations:
     Gen8:
       gens:
