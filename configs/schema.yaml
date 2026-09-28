@@ -89,7 +89,6 @@ features:
     - storage_gb
     - age_months
     - age_at_sale_days
-    - age_months
     - log_launch_price
     - ym_idx
     - trend_idx

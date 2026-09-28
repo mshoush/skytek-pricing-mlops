@@ -100,7 +100,8 @@ def run_backtest(
         pipe = build_family(family, numerical, categorical)
         try:
             pipe.fit(train[numerical + categorical], train["_log_target"])
-        except Exception:
+        except Exception as e:
+            print(f"  [backtest] {family} fit failed: {type(e).__name__}: {e}")
             continue
 
         train_pred_log = pipe.predict(train[numerical + categorical])

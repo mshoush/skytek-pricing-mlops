@@ -77,6 +77,12 @@ def run() -> None:
     schema = config.schema()["features"]
     numerical = schema["numerical"] + schema.get("temporal", []) + schema.get("rolling", [])
     categorical = schema["categorical"]
+
+    for _name, _lst in [("numerical", numerical), ("categorical", categorical)]:
+        _dups = sorted({c for c in _lst if _lst.count(c) > 1})
+        if _dups:
+            raise ValueError(f"duplicate {_name} features in schema: {_dups}")
+    
     cfg = config.pipeline()
     bt = cfg["training"]["backtest"]
 
