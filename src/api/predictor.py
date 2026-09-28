@@ -16,6 +16,8 @@ _FAMILY_ALIASES = {
     "naive_decay":            "NaiveDecay",
     "recent_median":          "RecentMedian",
     "rolling_ridge":          "RollingTrendRegression",
+    "ridge":                  "RollingTrendRegression",   # new
+    "linear":                 "RollingTrendRegression",   # new
     "rolling_catboost":       "CatBoost",
     "rolling_catboost_tuned": "CatBoost",
     "rolling_catboost_mono":  "CatBoost_MonotonicAge",
@@ -25,7 +27,6 @@ _FAMILY_ALIASES = {
     "catboost":               "CatBoost",
     "catboost_monotonicage":  "CatBoost_MonotonicAge",
 }
-
 
 def _normalise_family(name):
     if name is None:
