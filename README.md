@@ -29,19 +29,57 @@ on critical drift.
 
 ---
 
-## What you get
+## Two ways to look at this
+
+This repo ships **two entry points** to the same pricing system. Pick
+whichever matches what you want to see:
+
+| | **Notebook** (fast path) | **Full stack** (production path) |
+|---|---|---|
+| Setup | `make setup` + open the notebook | `make setup` + `make rebuild` (8 Docker services) |
+| Runtime to first result | a few minutes | ~5–10 minutes to boot, plus training |
+| What you see | The full modelling story end-to-end — EDA, feature engineering, tuning, routing, conformal intervals, Task 1 forecast, Task 2 offer evaluation | Live API, dashboards, MLflow UI, Grafana, Airflow DAGs |
+| Best for | A first look, a code review, understanding the design | Demos, integrations, monitoring |
+
+Both paths share the **same code** — the notebook imports the same
+`src/features/spec.py` contract, the same `src/models/*` family definitions,
+and the same recommendation engine the API uses in production. A result
+you see in the notebook is the result the API would produce.
+
+> **For a fast look, open `notebook/skytek_pricing.ipynb`.** Set up the
+> environment, place the raw data at the path in the config cell, and run
+> the notebook top-to-bottom. You'll see the full system in action — the
+> candidate models, the routing decisions, the conformal intervals, and
+> both Task 1 and Task 2 answered with real numbers.
+
+The rest of this README describes the **full MLOps stack** — the part
+that turns the notebook's methodology into a running, monitored,
+auto-retraining service.
+
+---
+
+## What the full stack gives you
 
 A running stack with seven UIs:
 
-| Service | URL |
-|---|---|
-| Airflow | http://localhost:8080 |
-| MLflow | http://localhost:5000 |
-| FastAPI | http://localhost:8000/docs |
-| Streamlit | http://localhost:8501 |
-| Grafana | http://localhost:3000 |
-| Prometheus | http://localhost:9090 |
-| Pushgateway | http://localhost:9091 |
+| Service | URL | Why it's used | Value it adds |
+|---|---|---|---|
+| **Airflow** | http://localhost:8080 | Orchestrates the pipeline DAGs — `train >> route >> evaluate >> promote`, plus ingestion, tuning, and the drift-triggered retraining DAG | Turns the notebook's methodology into scheduled, dependency-aware workflows; enables closed-loop retraining when drift fires, with per-task retries and resume-from-failure (`make pipeline-resume`) |
+| **MLflow** | http://localhost:5000 | Tracks experiments, logs the per-(population, channel) tuning leaderboard, and registers/serves model versions with aliases | Gives a single source of truth for *which* model version is in production, keeps an auditable comparison of Optuna/Hyperband runs, and lets promotion be a first-class, versioned operation |
+| **FastAPI** | http://localhost:8000/docs | Serves the pricing system as an HTTP API — `/predict`, `/predict/batch`, `/forecast` (Task 1), `/offer` (Task 2), plus health/model-info/metrics | The production interface: any downstream system (UI, integration, notebook) hits the same code the models were trained on, so a notebook result *is* the API result — no train/serve skew |
+| **Streamlit** | http://localhost:8501 | Human-facing dashboard with 10 pages — Slide Deck, Overview, Data Explorer, Features, Models, Predict, Forecast (T1), Offer (T2), Drift, Tuning | Makes the whole system inspectable without CLI/curl — reviewers, stakeholders, and demo audiences can see routing decisions, conformal intervals, and Task 1/2 answers with real numbers |
+| **Grafana** | http://localhost:3000 | Visualizes metrics scraped by Prometheus — prediction latency, drift severity, model state, tuning progress | The "is it healthy?" view: dashboards make drift and degradation obvious at a glance, and support alerting for critical severity that should fire retraining |
+| **Prometheus** | http://localhost:9090 | Time-series metrics store, scraping the API's `/metrics` endpoint | The durable record behind Grafana: lets you query drift trends, coverage, and request volume over time — the evidence base for *when* to retrain |
+| **Pushgateway** | http://localhost:9091 | Accepts pushed metrics from short-lived jobs (batch pipeline stages, drift detectors) that Prometheus can't scrape directly | Closes the monitoring gap for batch work — drift severity, q_hat coverage, and pipeline outcomes from jobs that finish before a scrape lands |
+
+The short version of the split:
+
+- **Airflow** = *when* things run
+- **MLflow** = *which* model is which, and its lineage
+- **FastAPI** = *how* the outside world calls the system
+- **Streamlit** = *how humans* see it
+- **Prometheus + Pushgateway** = *what* is happening over time
+- **Grafana** = *how you notice* when something is wrong
 
 Plus the underlying Postgres for Airflow + MLflow metadata on the Docker
 network (no host port needed).
@@ -62,6 +100,73 @@ The FastAPI service exposes:
 
 ---
 
+
+
+## Data flow at a glance
+
+```
+        ┌─────────────────┐
+        │  Raw listings   │   data/raw/*.parquet
+        └────────┬────────┘
+                 │  pipelines/load.py
+                 ▼
+        ┌─────────────────┐
+        │  Interim data   │   data/interim/listings.parquet
+        └────────┬────────┘
+                 │  pipelines/preprocess.py
+                 ▼
+        ┌─────────────────────────────────────────┐
+        │  Features (v2 contract — 19 columns)    │   data/processed/features.parquet
+        │  static → calendar → segment → fallback │
+        └────────┬────────────────────────────────┘
+                 │  pipelines/features.py  (calls src/features/build.py)
+                 ▼
+        ┌─────────────────────────────────────────┐
+        │  Tuning (closure engine only)           │
+        │  Optuna + Hyperband per (pop × channel) │
+        │  Checkpoint + content-addressed         │
+        │  fingerprint (invalidates on input      │
+        │  change)                                │
+        │  Logs to MLflow skytek_pricing_tuning   │
+        │  Writes data/processed/v2/              │
+        │         tuned_params.json               │
+        └────────┬────────────────────────────────┘
+                 │  pipelines/tune_v2.py  (via Airflow tuning DAG)
+                 ▼
+        ┌─────────────────────────────────────────┐
+        │  Training pipeline                      │
+        │  ─ per-segment model fitting (closure)  │
+        │  ─ rolling backtest per family          │
+        │  ─ routing table generation             │
+        │  ─ conformal calibration                │
+        │  ─ MLflow logging + model registry      │
+        │  ─ feature-alignment check              │
+        └────────┬────────────────────────────────┘
+                 │  train >> route >> evaluate >> promote
+                 │  (all four are tasks in the training DAG)
+                 ▼
+        ┌─────────────────┐
+        │  MLflow         │   Registered models + aliases
+        │  Model Registry │   skytek_pricing@production → vN
+        └────────┬────────┘
+                 │  loaded at API startup
+                 ▼
+        ┌─────────────────────────────────────────┐
+        │  FastAPI serving                        │
+        │  /health, /predict, /predict/batch,     │
+        │  /forecast (Task 1), /offer (Task 2),   │
+        │  /model-info, /metrics,                 │
+        │  /tuning-status, /tuning-leaderboard    │
+        └────────┬────────────────────────────────┘
+                 │
+        ┌────────┴──────────┬─────────────────┬────────────────┐
+        ▼                   ▼                 ▼                ▼
+   Streamlit           Bulk-offer        Downstream       Inference
+   dashboard (10p)     policy engine     apps             monitoring
+                                                            (Airflow DAG)
+```
+---
+
 ## Prerequisites
 
 - **Docker** (20.10+) and **Docker Compose** (v2)
@@ -75,17 +180,39 @@ Tested on Linux (Ubuntu 22.04).
 
 ---
 
-## Quick start (fresh machine)
+## Quick start
+
+### Fast path — the notebook
 
 ```bash
 # 1. Clone
 git clone https://github.com/mshoush/skytek-pricing-mlops.git
 cd skytek-pricing-mlops
 
-# 2. Install uv, Python, dependencies, and write .env
+# 2. Install Python + deps
 make setup
 
-# 3. Verify the pipeline runs offline (no Docker needed)
+# 3. Place the raw data where the notebook expects it
+#    (see DATASET_PATH in the notebook's §1 config cell —
+#     default: ../data/raw/dataset2026.parquet)
+
+# 4. Open the notebook and run it top-to-bottom
+jupyter lab notebook/skytek_pricing.ipynb
+```
+
+The notebook executes the full pipeline in-process. It writes its artifacts
+to `notebook/artifacts/` — figures, tables, fitted models, and the final
+October forecast + Neptune recommendation. You don't need Docker.
+
+### Full stack — the MLOps system
+
+```bash
+# 1–2. Same setup as above
+git clone https://github.com/mshoush/skytek-pricing-mlops.git
+cd skytek-pricing-mlops
+make setup
+
+# 3. Verify the pipeline runs offline
 make verify
 
 # 4. Train the initial models on the demo dataset
@@ -103,7 +230,7 @@ make smoke
 
 ---
 
-## First-run walkthrough
+## First-run walkthrough (full stack)
 
 After `make smoke`, try these in order.
 
@@ -144,8 +271,7 @@ make pipeline-fast     # ingestion → training → API reload, no tuning (~15-2
 
 The `route` step runs as a downstream task inside the training DAG
 (`train >> route >> evaluate >> promote`), so a single `make pipeline-full`
-regenerates **both** the routing table and the conformal `q_hat`. No
-separate step needed.
+regenerates **both** the routing table and the conformal `q_hat`.
 
 **5. Trigger a monitoring cycle**
 
@@ -248,6 +374,9 @@ make help
 
 ```
 skytek-pricing-mlops/
+├── notebook/               The fast-path notebook
+│   ├── skytek_pricing.ipynb    Full narrative: EDA → features → models → Tasks 1 & 2
+│   └── artifacts/              Figures, tables, fitted models (gitignored)
 ├── src/                    Python package
 │   ├── api/                FastAPI service + inference logic
 │   ├── conformal/          Weighted split conformal prediction
@@ -293,9 +422,8 @@ skytek-pricing-mlops/
 
 ## Feature pipeline — single source of truth
 
-Every stage of the pipeline — training, tuning, serving, and the Task 1 /
-Task 2 forecast path — imports its feature list from
-`src/features/spec.py`:
+Every stage of the pipeline — training, tuning, serving, **and the
+notebook** — imports its feature list from `src/features/spec.py`:
 
 ```python
 STATIC_FEATURES      = [age_months, log_launch_price, grade_ord,
@@ -336,6 +464,7 @@ the models.
 
 | Document | Purpose |
 |---|---|
+| `notebook/skytek_pricing.ipynb` | Full narrative — the fast path |
 | `workflow.md` | Day-to-day commands, troubleshooting recipes |
 | `architecture.md` | Component map, data flow, design rationale |
 | `documentation.md` | Full reference: configs, stages, DAGs, monitoring |
@@ -348,6 +477,11 @@ the models.
 git clone https://github.com/mshoush/skytek-pricing-mlops.git
 cd skytek-pricing-mlops
 make setup      # installs uv, Python 3.11, deps, writes .env with AIRFLOW_UID
+
+# Fast path:
+jupyter lab notebook/skytek_pricing.ipynb
+
+# Full stack:
 make verify     # sanity check without Docker
 make pipeline   # generate the demo dataset + train models on the host
 make rebuild    # build all 4 custom images and start 8 services
@@ -360,7 +494,6 @@ The only machine-specific bit is `AIRFLOW_UID`, which `make setup` sets to
 directory.
 
 ---
-
 
 ## CI
 

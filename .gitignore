@@ -18,20 +18,20 @@ htmlcov/
 !.env.example
 
 # ---- Data (keep structure, ignore contents) ----
-data/raw/*
-data/interim/*
-data/processed/*
-data/windows/*
-!data/raw/.gitkeep
-!data/interim/.gitkeep
-!data/processed/.gitkeep
-!data/windows/.gitkeep
+# `**/*` ignores everything; `!**/` re-includes dirs so git descends;
+# `!**/.gitkeep` keeps the placeholders. Handles nested dirs (e.g. processed/v2/).
+data/**/*
+!data/**/
+!data/**/.gitkeep
 
 # ---- Models & reports ----
-models/*
-!models/.gitkeep
-reports/*
-!reports/.gitkeep
+models/**/*
+!models/**/
+!models/**/.gitkeep
+
+reports/**/*
+!reports/**/
+!reports/**/.gitkeep
 
 # ---- MLflow local ----
 mlruns/
@@ -51,10 +51,9 @@ mlartifacts/
 *.log
 logs/
 
-# ---------------------------------------------------------------------------
-# Legacy / superseded files — matched by the "_OLD." or "_old." suffix, not
-# by the substring "old" (which would wrongly match "thresholds" etc.).
-# ---------------------------------------------------------------------------
+# ---- Legacy / superseded files ----
+# `_OLD.` / `_old.` anywhere in the filename (matches `MY_OLD_FILE.txt` too,
+# not just the suffix — that's intentional here).
 *_OLD.*
 *_old.*
 
@@ -67,11 +66,16 @@ logs/
 
 # Notebook-generated artifacts (large, regenerated on each run)
 notebook/artifacts/
-notebook/*.ipynb
+# Uncomment only if the notebook itself is not meant to ship in the repo:
+# notebook/*.ipynb
 
 # Model run artifacts
 artifacts/
 
-# Python caches
-__pycache__/
-*.pyc
+# ---- Markdown ----
+# Track only README; ignore every other .md file (including architecture.md,
+# workflow.md, documentation.md — they stay on disk but leave the repo).
+*.md
+!README.md
+!README.MD
+!Readme.md
