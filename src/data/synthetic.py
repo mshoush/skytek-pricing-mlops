@@ -2,8 +2,9 @@
 
 Mirrors the schema of the real `dataset2026.parquet`: one row per sale with
 product_name, sale_date, release_date, grade, storage_gb, customer_type,
-total_price. Prices are generated in log-space with generation-, grade-,
-storage-, age-, and channel-dependent effects plus mild seasonality.
+launch_price, sale_country, color, total_price. Prices are generated in
+log-space with generation-, grade-, storage-, age-, and channel-dependent
+effects plus mild seasonality.
 """
 from __future__ import annotations
 from datetime import date
@@ -21,6 +22,11 @@ GRADES = {"Grade A": 1.10, "Grade B": 1.00, "Grade C": 0.82}
 STORAGE = {128: 1.00, 256: 1.20, 512: 1.55}
 CHANNEL = {"B2B": 0.96, "B2C": 1.04}
 VOLUME_PER_GEN = {8: 1400, 10: 1600, 11: 800}
+
+# Categorical attributes — mirrors the real dataset's schema so downstream
+# consumers (build_forecast_rows, feature contract) find what they expect.
+COUNTRIES = ["DE", "FR", "NL", "PL", "ES"]
+COLORS    = ["Silver", "Black", "White", "Blue"]
 
 
 def generate(n_months: int = 32, start: str = "2024-01-01", seed: int = 42) -> pd.DataFrame:
@@ -55,6 +61,9 @@ def generate(n_months: int = 32, start: str = "2024-01-01", seed: int = 42) -> p
                 "grade": grade,
                 "storage_gb": int(storage),
                 "customer_type": channel,
+                "launch_price": float(spec["base"]),
+                "sale_country": str(rng.choice(COUNTRIES)),
+                "color":        str(rng.choice(COLORS)),
                 "total_price": float(round(price, 2)),
             })
     df = pd.DataFrame(rows).sort_values("sale_date").reset_index(drop=True)
