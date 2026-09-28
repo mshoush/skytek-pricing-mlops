@@ -48,7 +48,7 @@ def generate(n_months: int = 32, start: str = "2024-01-01", seed: int = 42) -> p
             noise = np.exp(rng.normal(0, 0.08))
             price = max(price * season * noise, 20.0)
             rows.append({
-                "product_name": f"Skytek Edge Gen{gen}",
+                "product_name": f"Skytek Edge Gen{gen} {int(storage)}GB",
                 "sale_date": sm + pd.Timedelta(days=int(rng.integers(0, 28))),
                 "release_date": release,
                 "generation": gen,
