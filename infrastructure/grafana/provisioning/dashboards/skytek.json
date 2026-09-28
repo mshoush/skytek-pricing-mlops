@@ -1,12 +1,299 @@
 {
   "title": "Skytek Pricing — Ops View",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "tags": ["skytek", "pricing"],
+  "templating": { "list": [] },
+  "annotations": { "list": [] },
   "panels": [
-    {"type": "graph", "title": "Combined drift score",
-     "targets": [{"expr": "model_drift_combined{signal=\"overall\"}"}]},
-    {"type": "graph", "title": "API request rate",
-     "targets": [{"expr": "rate(http_requests_total[5m])"}]},
-    {"type": "graph", "title": "API 5xx rate",
-     "targets": [{"expr": "rate(http_requests_total{status=~\"5..\"}[5m])"}]}
-  ],
-  "schemaVersion": 39, "version": 1
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API up",
+      "description": "Whether Prometheus can scrape the FastAPI service. 1 = UP, 0 = DOWN.",
+      "gridPos": { "h": 4, "w": 3, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{job=\"api\"}", "refId": "A", "legendFormat": "api" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" } } },
+            { "type": "value", "options": { "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Models loaded",
+      "description": "Number of model bundles held in RAM by the API. Green when >= 50 (the pipeline ships 90).",
+      "gridPos": { "h": 4, "w": 4, "x": 3, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "skytek_models_loaded", "refId": "A", "legendFormat": "models" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "green", "value": 50 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Routing entries",
+      "description": "Number of (generation, grade, storage, channel) cells with a routed model. Green when >= 50.",
+      "gridPos": { "h": 4, "w": 4, "x": 7, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "skytek_routes", "refId": "A", "legendFormat": "routes" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "green", "value": 50 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Conformal segments",
+      "description": "Number of cells with a calibrated conformal interval. Green when >= 50.",
+      "gridPos": { "h": 4, "w": 4, "x": 11, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "skytek_q_hat_segments", "refId": "A", "legendFormat": "q_hat" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "green", "value": 50 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Drift severity",
+      "description": "Combined drift score pushed by the inference_monitoring DAG. Green < 0.1, orange 0.1–0.3, red >= 0.3. Refreshed every 6 hours.",
+      "gridPos": { "h": 4, "w": 4, "x": 15, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "model_drift_combined", "refId": "A", "legendFormat": "combined" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 4,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "orange", "value": 0.1 },
+              { "color": "red",    "value": 0.3 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Scrape latency (API)",
+      "description": "Time Prometheus spends scraping /metrics on the API. Green < 50 ms, orange 50–200 ms, red >= 200 ms.",
+      "gridPos": { "h": 4, "w": 5, "x": 19, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "scrape_duration_seconds{job=\"api\"}", "refId": "A", "legendFormat": "seconds" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 4,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "orange", "value": 0.05 },
+              { "color": "red",    "value": 0.2 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Models loaded vs routing entries",
+      "description": "Inventory gauges over time. Flat lines mean the stack hasn't retrained since the dashboard opened.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "skytek_models_loaded",  "refId": "A", "legendFormat": "models" },
+        { "expr": "skytek_routes",         "refId": "B", "legendFormat": "routes" },
+        { "expr": "skytek_q_hat_segments", "refId": "C", "legendFormat": "q_hat segments" }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Target up status",
+      "description": "1 = Prometheus can scrape the target. Any series dropping to 0 means the corresponding service is unreachable.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{job=\"api\"}",         "refId": "A", "legendFormat": "api" },
+        { "expr": "up{job=\"pushgateway\"}", "refId": "B", "legendFormat": "pushgateway" },
+        { "expr": "up{job=\"prometheus\"}",  "refId": "C", "legendFormat": "prometheus" }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "custom": { "drawStyle": "line", "lineWidth": 2, "showPoints": "never" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Drift signals (from monitoring DAG)",
+      "description": "Populated by the inference_monitoring DAG every 6 hours. Empty until the DAG has run at least once. Combined severity above 0.3 triggers retraining.",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "model_drift_combined", "refId": "A", "legendFormat": "combined severity" },
+        { "expr": "model_drift_score",    "refId": "B", "legendFormat": "drift score" }
+      ],
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "pointSize": 6
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "orange", "value": 0.1 },
+              { "color": "red",    "value": 0.3 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    }
+  ]
 }

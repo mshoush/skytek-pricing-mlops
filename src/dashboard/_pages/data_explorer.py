@@ -1,6 +1,8 @@
 """Raw data explorer with interactive price, coverage, and distribution views."""
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -8,6 +10,38 @@ import plotly.graph_objects as go
 import streamlit as st
 from lib import DATA_ROOT, find_data_files, load_dataframe
 from plotly.subplots import make_subplots
+
+# Match "Skytek Edge Gen11 128GB" → gen=11, storage=128
+_PRODUCT_PATTERN = re.compile(
+    r"Skytek\s+Edge\s+Gen(?P<gen>\d+)\s+(?P<storage>\d+)\s*GB"
+)
+
+
+def _prepare(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalise any dataframe so downstream views can rely on standard columns.
+
+    - Derives `generation` and `storage_gb` from `product_name` when missing
+      (the raw parquet stores everything in the free-text product name).
+    - Adds `grade` as an alias for the raw `appearance` column.
+    - Ensures `sale_date` is datetime.
+    - Idempotent: safe to call on already-prepared frames.
+    """
+    df = df.copy()
+
+    if "sale_date" in df.columns and not pd.api.types.is_datetime64_any_dtype(df["sale_date"]):
+        df["sale_date"] = pd.to_datetime(df["sale_date"], errors="coerce")
+
+    if "generation" not in df.columns and "product_name" in df.columns:
+        extracted = df["product_name"].astype(str).str.extract(_PRODUCT_PATTERN)
+        df["generation"] = pd.to_numeric(extracted["gen"], errors="coerce").astype("Int64")
+        if "storage_gb" not in df.columns:
+            df["storage_gb"] = pd.to_numeric(extracted["storage"], errors="coerce").astype("Int64")
+
+    if "grade" not in df.columns and "appearance" in df.columns:
+        df["grade"] = df["appearance"]
+
+    return df
+
 
 TARGET_GENERATIONS = [8, 10, 11]
 COLORS = {
@@ -49,9 +83,11 @@ def _render_price_analysis(df: pd.DataFrame) -> None:
 
     eda = df.copy()
     if "generation" in eda.columns:
-        eda = eda[eda["generation"].astype(str).str.replace(".0", "", regex=False)
-                  .isin([str(g) for g in TARGET_GENERATIONS])
-                  | ~eda["generation"].astype(str).str.isnumeric()]
+        eda["generation_num"] = pd.to_numeric(eda["generation"], errors="coerce")
+        eda = eda[
+            eda["generation_num"].isin(TARGET_GENERATIONS)
+            | eda["generation_num"].isna()   # keep unparseable rows
+        ]
 
     # 3-panel subplot
     cols = [c for c in ("generation", "grade", "customer_type") if c in eda.columns]
@@ -128,11 +164,11 @@ def _render_coverage(df: pd.DataFrame) -> None:
         coverage["last_sale"] - coverage["first_sale"]
     ).dt.days
     if "release_date" in coverage.columns:
-        coverage["months_on_market"] = (
+        coverage["age_months"] = (
             (coverage["last_sale"] - coverage["release_date"]).dt.days / 30.44
         ).round(1)
     else:
-        coverage["months_on_market"] = np.nan
+        coverage["age_months"] = np.nan
 
     st.caption(
         "Each generation is observed over a different window. Gen 11's "
@@ -141,16 +177,39 @@ def _render_coverage(df: pd.DataFrame) -> None:
     )
     st.dataframe(coverage, use_container_width=True, hide_index=True)
 
-    fig = px.bar(
-        coverage, x="generation", y="observed_days",
-        text=coverage["months_on_market"].round(1).astype(str) + " mo",
-        title="Observed coverage per generation (days between first and last sale)",
-        color="observed_days", color_continuous_scale="Blues",
-    )
+        # Fixed colour per generation — one colour per bar, all visible.
+    # The previous version mapped bar *height* to a colour scale, which made
+    # the shortest bar (Gen 11) near-white on a white background — effectively
+    # invisible.
+    GEN_COLORS = {8: "#1f3a6e", 10: "#5a7bc4", 11: "#a4b8dc"}
+
+    fig = go.Figure()
+    for _, row in coverage.iterrows():
+        gen = int(row["generation"])
+        fig.add_trace(go.Bar(
+            x=[f"Gen {gen}"],
+            y=[row["observed_days"]],
+            name=f"Gen {gen}",
+            marker_color=GEN_COLORS.get(gen, "#888"),
+            marker_line={"color": "#333", "width": 1},
+            text=f"{row['age_months']:.1f} mo",
+            textposition="outside",
+            textfont={"size": 13, "color": "#333"},
+            hovertemplate=(
+                f"<b>Gen {gen}</b><br>"
+                f"Observed: {int(row['observed_days'])} days<br>"
+                f"Age on market: {row['age_months']:.1f} months<br>"
+                f"Sales: {int(row['n_transactions']):,}<extra></extra>"
+            ),
+        ))
     fig.update_xaxes(type="category", title="Generation")
-    fig.update_yaxes(title="Observed days in dataset")
-    fig.update_layout(height=440, coloraxis_showscale=False,
-                      margin={"l": 60, "r": 30, "t": 60, "b": 40})
+    fig.update_yaxes(title="Observed days in dataset", range=[0, None])
+    fig.update_layout(
+        height=440, showlegend=False,
+        margin={"l": 60, "r": 30, "t": 60, "b": 40},
+        bargap=0.35,
+        title_text="Observed coverage per generation",
+    )
     st.plotly_chart(fig, use_container_width=True)
 
     st.subheader("Transactions per generation × channel")
@@ -241,6 +300,8 @@ def render() -> None:
     if df is None or df.empty:
         st.error("Could not load dataset.")
         return
+
+    df = _prepare(df)
 
     _render_overview(df)
     st.divider()

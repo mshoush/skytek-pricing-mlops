@@ -88,6 +88,7 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Europe/Tallinn}
+
   airflow:
     <<: *airflow-common
     command: >
@@ -98,6 +99,7 @@ services:
                  --firstname Admin --lastname User
                  --role Admin
                  --email ${AIRFLOW_ADMIN_EMAIL:-admin@example.com} || true &&
+               airflow dag-processor &
                airflow scheduler &
                airflow webserver"
     ports:
@@ -110,6 +112,7 @@ services:
       start_period: 60s
     restart: unless-stopped
     cpus: 8.0
+
   api:
     build:
       context: .
@@ -178,13 +181,20 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Europe/Tallinn}
+
   pushgateway:
     image: prom/pushgateway:v1.9.0
+    command:
+      - "--persistence.file=/pushgateway/data"
+      - "--persistence.interval=5m"
     ports:
       - "9091:9091"
+    volumes:
+      - pushgateway-data:/pushgateway
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Europe/Tallinn}
+
   grafana:
     image: grafana/grafana:11.2.0
     environment:
@@ -206,3 +216,7 @@ volumes:
   airflow-logs:
   prometheus-data:
   grafana-data:
+  pushgateway-data:
+
+
+  

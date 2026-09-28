@@ -6,6 +6,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from lib import DATA_ROOT, load_dataframe
+from plotly.subplots import make_subplots
 
 TARGET_GENERATIONS = [8, 10, 11]
 
@@ -129,7 +130,8 @@ def _render_monthly_trend(df: pd.DataFrame) -> None:
     d = df.copy()
     d["sale_date"] = pd.to_datetime(d["sale_date"])
     d["sale_month"] = d["sale_date"].dt.to_period("M").dt.to_timestamp()
-    d["generation"] = pd.to_numeric(d["generation"], errors="coerce")
+    if "generation" in d.columns:
+        d["generation"] = pd.to_numeric(d["generation"], errors="coerce")
 
     # last N months
     n_months = st.slider("Months to show", 6, 36, 18, step=3)
@@ -203,19 +205,56 @@ def _render_segment_dynamics(df: pd.DataFrame) -> None:
 
     st.caption(f"{len(seg):,} rows in this segment")
 
-    fig = go.Figure()
-    for col in cols_present:
-        fig.add_trace(go.Scatter(
-            x=seg["sale_date"], y=seg[col],
-            mode="markers", name=col,
-            marker={"size": 6, "opacity": 0.6},
-        ))
+        # Split features into two groups by scale.
+    #
+    # Level features are prices (EUR, range ~0–1500).
+    # Trend features are log-price changes (range ~-0.1 to +0.1).
+    # Plotting them together on one axis hides the trend entirely —
+    # the slope looks like a flat line at zero. Use two y-axes.
+    LEVEL_FEATS = [c for c in cols_present if "median" in c or "price" in c or "volume" in c]
+    TREND_FEATS = [c for c in cols_present if c not in LEVEL_FEATS]
+
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+
+    # Level features — left axis (EUR)
+    for col in LEVEL_FEATS:
+        fig.add_trace(
+            go.Scatter(
+                x=seg["sale_date"], y=seg[col],
+                mode="markers", name=f"{col} (left, EUR)",
+                marker={"size": 5, "opacity": 0.6},
+            ),
+            secondary_y=False,
+        )
+
+    # Trend features — right axis (log-price units)
+    for col in TREND_FEATS:
+        fig.add_trace(
+            go.Scatter(
+                x=seg["sale_date"], y=seg[col],
+                mode="markers", name=f"{col} (right, log-units)",
+                marker={"size": 6, "opacity": 0.7, "symbol": "diamond"},
+            ),
+            secondary_y=True,
+        )
+
+    # Zero reference line for the slope
+    if TREND_FEATS:
+        fig.add_hline(
+            y=0, line_dash="dot", line_color="#bbb", line_width=1,
+            secondary_y=True,
+        )
+
+    fig.update_yaxes(title_text="Level (EUR)", secondary_y=False)
+    fig.update_yaxes(title_text="Trend (log-price change / month)",
+                     secondary_y=True, showgrid=False)
+
     fig.update_layout(
         title=f"Segment features over time — Gen {gen} / {grade} / {storage}GB / {chan}",
         xaxis_title="Sale date",
-        yaxis_title="Feature value",
         height=520,
-        margin={"l": 60, "r": 30, "t": 60, "b": 40},
+        margin={"l": 60, "r": 70, "t": 60, "b": 40},
+        legend={"orientation": "h", "y": -0.15},
     )
     st.plotly_chart(fig, use_container_width=True)
 

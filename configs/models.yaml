@@ -57,6 +57,6 @@ closure_families:
       iterations: 400
       depth: 6
       learning_rate: 0.05
-      monotone_feature: months_on_market
+      monotone_feature: age_months
       monotone_direction: -1
     complexity: 5

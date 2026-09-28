@@ -103,14 +103,14 @@ def available_families() -> list[str]:
 # and any metadata needed to reconstruct predictions later.
 # =========================================================================
 def naive_decay_fit_predict(train_df, val_df, features, cats, model_sink=None):
-    """Rule-based: segment median log-price + segment log-slope × horizon.
+    """Rule-based: segment median log1p-price + segment log-slope × horizon.
 
-    No fitted parameters — immune to horizon-mismatch by construction.
+    Targets are log1p; predictions are inverted by `expm1` in `backtest.metrics`.
     """
     horizon = _forecast_horizon_months()
 
     def _predict(frame):
-        base = np.log(frame["seg_roll_3m_median"].clip(lower=1.0))
+        base = np.log1p(frame["seg_roll_3m_median"].clip(lower=0.0))
         return (base + frame["seg_slope_6m"].fillna(0) * horizon).values
 
     if model_sink is not None:
@@ -121,15 +121,14 @@ def naive_decay_fit_predict(train_df, val_df, features, cats, model_sink=None):
 
 
 def recent_median_fit_predict(train_df, val_df, features, cats, model_sink=None):
-    """Rule-based: segment median log-price, no trend adjustment."""
+    """Rule-based: segment median log1p-price, no trend adjustment."""
     def _predict(frame):
-        return np.log(frame["seg_roll_3m_median"].clip(lower=1.0)).values
+        return np.log1p(frame["seg_roll_3m_median"].clip(lower=0.0)).values
 
     if model_sink is not None:
         model_sink["family"] = "RecentMedian"
         model_sink["feature_columns"] = ["seg_roll_3m_median"]
     return _predict(train_df), _predict(val_df)
-
 
 def make_ridge_fit_predict(alpha=None, encoder_type="target", smoothing=20.0):
     """Linear model on log-price with OOF target-encoded categoricals.
@@ -196,7 +195,7 @@ def make_catboost_fit_predict(params):
 
 
 def make_catboost_monotone_fit_predict(params, features,
-                                        monotone_feature="months_on_market",
+                                        monotone_feature="age_months",
                                         direction=-1):
     """CatBoost with a monotone age → price constraint.
 
@@ -251,7 +250,7 @@ def build_family_closure(family: str, params: dict, features: list[str]):
         return make_catboost_monotone_fit_predict(
             params=params,
             features=features,
-            monotone_feature=params.get("monotone_feature", "months_on_market"),
+            monotone_feature=params.get("monotone_feature", "age_months"),
             direction=params.get("monotone_direction", -1),
         )
     raise KeyError(

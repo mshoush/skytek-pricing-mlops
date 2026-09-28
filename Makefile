@@ -321,6 +321,16 @@ smoke:
 	  printf "  %-12s %-45s %s\n" "$$name" "$$url" "$$code"; \
 	done
 
+smoke-v2:                            ## Smoke-test the v2 pipeline on one slice
+	@$(UV_RUN) python scripts/smoke_test_v2.py
+
+.PHONY: smoke-v2
+
+smoke-service:                       ## Host-side smoke test of the API's Service layer
+	@$(UV_RUN) python scripts/smoke_test_service.py
+
+.PHONY: smoke-service
+
 dashboard-health:
 	@curl -sS -o /dev/null -w "streamlit HTTP %{http_code}\n" http://localhost:8501/ || \
 	 echo "streamlit unreachable"
@@ -520,8 +530,13 @@ airflow-task-log:
 
 airflow-clear:
 	@$(COMPOSE) exec -T airflow bash -c '\
-		airflow tasks clear $(DAG) -s 2026-09-25 -e 2026-09-25 -y'
-	@echo "Cleared latest run of $(DAG). It will re-run within ~30s."
+		run_id=$$(airflow dags list-runs -d $(DAG) -o plain 2>/dev/null \
+			| tail -n +2 | head -1 | awk "{print \$$2}"); \
+		if [ -z "$$run_id" ]; then \
+			echo "No runs for $(DAG) to clear."; exit 0; \
+		fi; \
+		echo ">>> clearing $(DAG)  run_id: $$run_id"; \
+		airflow tasks clear $(DAG) -y -R'
 
 airflow-trigger-ingestion:
 	@$(COMPOSE) exec -T airflow airflow dags trigger ingestion >/dev/null

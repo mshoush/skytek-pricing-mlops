@@ -9,6 +9,7 @@ forecast:
   - Grade A
   - Grade B
   - Grade C
+
 training:
   engine: closure
   populations:
@@ -38,15 +39,18 @@ training:
     min_train_months: 12
     primary_metric: mae
   tuning:
-    n_trials: 40
+    n_trials: 20 # 40
+
 retraining:
   auto_trigger_on_drift: true
   min_improvement_pct: 2.0
   promote_only_if_better: true
+
 conformal:
-  target_coverage: 0.8
+  target_coverage: 0.80
   calibration_months: 3
-  half_life_months: 2.0
+  half_life_months: 3.0
+
 review:
   flag_if_divergence_from_recent_pct: 15.0
   recent_window_days: 30

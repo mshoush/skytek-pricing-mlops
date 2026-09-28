@@ -4,8 +4,9 @@
     POST /predict              point estimate + conformal interval for one row
     POST /predict/batch        batch variant of /predict
     GET  /model-info           routing-table size, model count, q_hat coverage
-    GET  /metrics              Prometheus exposition (custom gauges + HTTP metrics)
-    POST /forecast             price sheet across generations/grades for one month
+    GET  /metrics              Prometheus exposition
+    POST /forecast             full price sheet (Task 1)
+    POST /offer                four-way valuation + recommendation (Task 2)
     GET  /tuning-status        checkpoint progress of the tuning sweep
     GET  /tuning-leaderboard   MLflow leaderboard of tuning studies
 """
@@ -14,20 +15,39 @@ from __future__ import annotations
 import os
 from datetime import date
 
+import numpy as np
+import pandas as pd
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
-from src import config
 from src.api.schemas import ModelInfo, PredictRequest, PredictResponse
 from src.api.service import get_service
+from src.forecast.forecast_table import build as build_forecast
+from src.forecast.forecast_table import summary as forecast_summary
 
 
 # ---------------------------------------------------------------------------
-# Request models
+# Request models (safe to define at module level)
 # ---------------------------------------------------------------------------
 class ForecastRequest(BaseModel):
     month: date
+
+
+class OfferGrade(BaseModel):
+    grade: str
+    qty: int
+
+
+class OfferRequest(BaseModel):
+    generation:      int
+    storage_gb:      int
+    customer_type:   str
+    month:           date
+    grades:          list[OfferGrade]
+    offer_total_eur: float
+    cost_total_eur:  float
+    monthly_decay:   float = 0.012
 
 
 # ---------------------------------------------------------------------------
@@ -56,6 +76,19 @@ def _to_response(req: PredictRequest) -> PredictResponse:
         flagged_for_review=p.flagged,
         recent_actual=p.recent_actual,
     )
+
+
+def _plain(v):
+    """Recursively convert numpy / pandas scalars to plain Python for JSON."""
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    if isinstance(v, list | tuple):
+        return [_plain(x) for x in v]
+    if isinstance(v, float) and (np.isnan(v) or np.isinf(v)):
+        return None
+    if hasattr(v, "item"):
+        return v.item()
+    return v
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +132,7 @@ def create_app() -> FastAPI:
             "n_models": len(models),
             "n_routes": len(svc.routing),
             "n_q_hat": len(svc.q_hat),
+            "n_legacy_bundles": len(getattr(svc, "legacy_bundles", [])),
         }
 
     # ---- predict ---------------------------------------------------------
@@ -121,7 +155,7 @@ def create_app() -> FastAPI:
     def metrics() -> str:
         info = get_service().model_info()
         lines = [
-            "# HELP skytek_models_loaded Number of (population, channel, family) models loaded.",
+            "# HELP skytek_models_loaded Number of models loaded.",
             "# TYPE skytek_models_loaded gauge",
             f"skytek_models_loaded {info['n_models']}",
             "# HELP skytek_routes Number of routing-table entries.",
@@ -133,25 +167,60 @@ def create_app() -> FastAPI:
         ]
         return "\n".join(lines) + "\n"
 
-    # ---- forecast --------------------------------------------------------
-    @app.post("/forecast", response_model=list[PredictResponse])
-    def forecast(req: ForecastRequest) -> list[PredictResponse]:
-        fc = config.pipeline()["forecast"]
-        generations = fc["generations"]
-        grades = fc["grades"]
-        out: list[PredictResponse] = []
-        for gen in generations:
-            for grade in grades:
-                for storage in (128, 256):
-                    for channel in ("B2B", "B2C"):
-                        out.append(_to_response(PredictRequest(
-                            generation=gen,
-                            storage_gb=storage,
-                            grade=grade,
-                            customer_type=channel,
-                            month=req.month,
-                        )))
-        return out
+    # ---- forecast (Task 1) ----------------------------------------------
+    @app.post("/forecast")
+    def forecast(req: ForecastRequest) -> dict:
+        """Full October price sheet: point + conformal interval +
+        recent cross-check + status. Wraps src.forecast.forecast_table."""
+        df = build_forecast(req.month)
+        records = [_plain(r) for r in df.to_dict(orient="records")]
+        return {
+            "month":   str(req.month),
+            "summary": forecast_summary(df),
+            "rows":    records,
+        }
+
+    # ---- offer (Task 2) --------------------------------------------------
+    @app.post("/offer")
+    def offer(req: OfferRequest) -> dict:
+        """Four-way valuation + recommendation engine for a bulk offer."""
+        from src.offer.recommender import generate_recommendation
+
+        svc = get_service()
+        if svc.reference_frame is None:
+            raise RuntimeError("Service has no reference frame")
+
+        per_grade_rows = []
+        for g in req.grades:
+            p = svc.predict(
+                generation=req.generation,
+                storage_gb=req.storage_gb,
+                grade=g.grade,
+                customer_type=req.customer_type,
+                month=req.month,
+            )
+            per_grade_rows.append({
+                "grade":             g.grade,
+                "qty":               int(g.qty),
+                "model_point_eur":   float(p.price),
+                "recent_median_eur": float(p.recent_actual) if p.recent_actual else None,
+                "status":            "Review — diverges from recent actuals" if p.flagged else "OK",
+                "lower_eur":         float(p.lo),
+                "upper_eur":         float(p.hi),
+            })
+        per_grade = pd.DataFrame(per_grade_rows)
+
+        conformal_lo = float((per_grade["lower_eur"] * per_grade["qty"]).sum())
+        conformal_hi = float((per_grade["upper_eur"] * per_grade["qty"]).sum())
+
+        rec = generate_recommendation(
+            offer_eur=req.offer_total_eur,
+            per_grade=per_grade,
+            cost_total_eur=req.cost_total_eur,
+            conformal_lo_eur=conformal_lo,
+            conformal_hi_eur=conformal_hi,
+        )
+        return _plain(rec)
 
     # ---- tuning status ---------------------------------------------------
     @app.get("/tuning-status")
@@ -209,7 +278,22 @@ def create_app() -> FastAPI:
         except Exception as e:
             return {"status": "search_failed", "error": str(e), "rows": []}
 
-        parents = [r for r in all_runs if not r.data.tags.get("mlflow.parentRunId")]
+                # to reflect the *current* state of the tuning sweep.
+        parents_all = [
+            r for r in all_runs
+            if not r.data.tags.get("mlflow.parentRunId")
+        ]
+        parents_all.sort(key=lambda r: r.info.start_time or 0, reverse=True)
+
+        seen_names: set[str] = set()
+        parents: list = []
+        for r in parents_all:
+            name = r.data.tags.get("mlflow.runName", "?")
+            if name in seen_names:
+                continue
+            seen_names.add(name)
+            parents.append(r)
+
         rows = []
         for r in parents:
             name = r.data.tags.get("mlflow.runName", "?")

@@ -50,3 +50,28 @@ mlartifacts/
 # ---- Logs ----
 *.log
 logs/
+
+# ---------------------------------------------------------------------------
+# Legacy / superseded files — matched by the "_OLD." or "_old." suffix, not
+# by the substring "old" (which would wrongly match "thresholds" etc.).
+# ---------------------------------------------------------------------------
+*_OLD.*
+*_old.*
+
+# Backup files
+*.bak
+*.bak_*
+*.orig
+*.save
+.backup_*/
+
+# Notebook-generated artifacts (large, regenerated on each run)
+notebook/artifacts/
+notebook/*.ipynb
+
+# Model run artifacts
+artifacts/
+
+# Python caches
+__pycache__/
+*.pyc

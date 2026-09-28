@@ -1,123 +1,76 @@
-"""Feature engineering.
+"""Feature-engineering orchestrator.
 
-Everything here is deterministic and leakage-free: rolling features are
-computed on strictly earlier observations via shift(1) *within each segment*.
+Order matters:
+    1. static features (identity, age, interactions)
+    2. calendar features
+    3. horizon-aware segment dynamics (uses `sale_month`, `total_price`)
+    4. hierarchical fallback for cold-start NaN
+    5. target transform log1p -> `log_price`
+
+The `horizon_months` value passed to `add_segment_dynamics` must match the
+`horizon_months` used by the backtest and by the forecast. A mismatch would
+leave a leak-free pipeline that is nevertheless calibrated to a different
+horizon than the one being forecast.
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from src import storage
-
-# Segment key used for all per-segment aggregates. Mirrors
-# `schema.yaml -> segment_keys`.
-SEG = ["generation", "grade", "storage_gb", "customer_type"]
-
-
-def _shifted_rolling(s, window, min_periods, how):
-    """Leakage-safe rolling aggregate on strictly earlier observations."""
-    rolled = s.shift(1).rolling(window, min_periods=min_periods)
-    return getattr(rolled, how)()
+from src import config, storage
+from src.features.calendar import add_calendar_features
+from src.features.segment_dynamics import (
+    add_segment_dynamics,
+    assert_no_nan,
+    fill_level_features,
+)
+from src.features.static import add_static_features
 
 
-def _time_rolling_stat(df, value_col, how, window_days, min_periods):
-    """Time-windowed leakage-safe rolling stat per segment.
-
-    For each row i: use only rows j < i (strictly earlier in time within the
-    segment), then apply a rolling window of `window_days` keyed on sale_date.
-    Returns a Series aligned to df.index.
-    """
-    out = pd.Series(index=df.index, dtype=float)
-    for _, grp in df.groupby(SEG, observed=True, dropna=False):
-        g = grp.sort_values("sale_date")
-        s = g.set_index("sale_date")[value_col].shift(1)
-        rolled = s.rolling(f"{window_days}D", min_periods=min_periods)
-        out.loc[g.index] = getattr(rolled, how)().values
-    return out
-
-
-def _segment_log_slope(df, window_days=180, min_periods=5):
-    """OLS slope of log(price) vs. days over the trailing window, per row.
-
-    Leakage-safe: row i's slope uses only rows strictly earlier than i.
-    Returns a Series aligned to df.index; NaN where fewer than `min_periods`
-    earlier observations exist in the window.
-    """
-    out = pd.Series(index=df.index, dtype=float)
-    for _, grp in df.groupby(SEG, observed=True, dropna=False):
-        g = grp.sort_values("sale_date")
-        times = g["sale_date"].reset_index(drop=True)
-        log_p = np.log(g["total_price"].clip(lower=1.0).values)
-        n = len(g)
-        slopes = np.full(n, np.nan)
-        for i in range(1, n):
-            cutoff = times.iloc[i] - pd.Timedelta(days=window_days)
-            mask = (times.iloc[:i] >= cutoff).values
-            if mask.sum() < min_periods:
-                continue
-            x = (times.iloc[:i][mask] - cutoff).dt.days.values.astype(float)
-            y = log_p[:i][mask]
-            xm, ym = x.mean(), y.mean()
-            denom = ((x - xm) ** 2).sum()
-            if denom > 0:
-                slopes[i] = ((x - xm) * (y - ym)).sum() / denom
-        out.loc[g.index] = slopes
-    return out
-
-
-def build(df: pd.DataFrame) -> pd.DataFrame:
+def build(
+    df: pd.DataFrame,
+    horizon_months: int | None = None,
+    min_date: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    if horizon_months is None:
+        horizon_months = int(config.schema()["time"]["horizon_months"])
     out = df.copy()
-    out = out.sort_values("sale_date").reset_index(drop=True)
 
-    # --- age / tenure ------------------------------------------------------
-    out["age_at_sale_days"] = (
-        (out["sale_date"] - out["release_date"]).dt.days.clip(lower=1)
-    )
-    out["months_on_market"] = out["age_at_sale_days"] / 30.44
+    # Invariant from `clean.py`: no non-positive prices reach this step.
+    if (out["total_price"] <= 0).any():
+        raise ValueError(
+            "Non-positive prices reached feature engineering — "
+            "check src.preprocessing.clean."
+        )
 
-    # --- calendar ----------------------------------------------------------
-    out["month_sin"] = np.sin(2 * np.pi * out["sale_date"].dt.month / 12.0)
-    out["month_cos"] = np.cos(2 * np.pi * out["sale_date"].dt.month / 12.0)
-    out["quarter"]   = out["sale_date"].dt.quarter.astype(int)
+    if min_date is None:
+        min_date = out["sale_date"].min()
 
-    # --- per-segment rolling features -------------------------------------
-    g_price = out.groupby(SEG, dropna=False, observed=True)["total_price"]
+    out = add_static_features(out, min_date)
+    out = add_calendar_features(out, min_date)
+    out = add_segment_dynamics(out, horizon=horizon_months)
 
-    out["recent_price_30d"] = g_price.transform(
-        lambda s: _shifted_rolling(s, window=30, min_periods=3, how="mean")
-    )
-    out["recent_volume_30d"] = g_price.transform(
-        lambda s: _shifted_rolling(s, window=30, min_periods=3, how="count")
-    )
+    # Hierarchical fallback for cold-start NaN in the seg_* level features.
+    # Matches the notebook's `add_segment_dynamics` post-processing.
+    out = fill_level_features(out, horizon=horizon_months)
+    assert_no_nan(out)
 
-    # --- fallback for rows with no rolling history ------------------------
-    seg_median = out.groupby(SEG, dropna=False, observed=True)["total_price"] \
-                    .transform("median")
-    out["recent_price_30d"]  = out["recent_price_30d"].fillna(seg_median)
-    out["recent_volume_30d"] = out["recent_volume_30d"].fillna(0)
-
-    # --- research-methodology features (baselines consume these) ----------
-    out["seg_roll_3m_median"] = _time_rolling_stat(
-        out, value_col="total_price", how="median",
-        window_days=90, min_periods=3,
-    )
-    out["seg_roll_3m_median"] = out["seg_roll_3m_median"].fillna(seg_median)
-
-    out["seg_slope_6m"] = _segment_log_slope(
-        out, window_days=180, min_periods=5,
-    )
-    out["seg_slope_6m"] = out["seg_slope_6m"].fillna(0.0)
-
-    # --- categorical typing ----------------------------------------------
-    for c in ["generation", "grade", "customer_type"]:
-        out[c] = out[c].astype("category")
+    # Target transform: log1p in, expm1 out.
+    out["log_price"] = np.log1p(out["total_price"])
 
     return out
 
 
 def run() -> None:
     df = storage.read_parquet("interim", "listings.parquet")
-    feat = build(df)
+    horizon = int(config.schema()["time"]["horizon_months"])
+    feat = build(df, horizon_months=horizon)
     storage.write_parquet(feat, "processed", "features.parquet")
-    print(f"[features] OK {feat.shape[1] - 1} features, {len(feat)} rows")
+    print(
+        f"[features] OK {feat.shape[1]} columns, {len(feat)} rows "
+        f"(horizon={horizon} months, NaN-free segment features)"
+    )
+
+
+if __name__ == "__main__":
+    run()

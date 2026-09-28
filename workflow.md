@@ -15,13 +15,14 @@ component misbehaves.
 4. [Common tasks](#4-common-tasks)
 5. [Pipeline orchestration](#5-pipeline-orchestration)
 6. [Engine switching (v1 legacy ↔ v2 closure)](#6-engine-switching-v1-legacy--v2-closure)
-7. [Airflow operations](#7-airflow-operations)
-8. [MLflow operations](#8-mlflow-operations)
-9. [Drift demo workflow](#9-drift-demo-workflow)
-10. [Monitoring stack](#10-monitoring-stack)
-11. [Troubleshooting](#11-troubleshooting)
-12. [Cleanup and reset](#12-cleanup-and-reset)
-13. [Reference — every make target](#13-reference--every-make-target)
+7. [Feature contract (v2)](#7-feature-contract-v2)
+8. [Airflow operations](#8-airflow-operations)
+9. [MLflow operations](#9-mlflow-operations)
+10. [Drift demo workflow](#10-drift-demo-workflow)
+11. [Monitoring stack](#11-monitoring-stack)
+12. [Troubleshooting](#12-troubleshooting)
+13. [Cleanup and reset](#13-cleanup-and-reset)
+14. [Reference — every make target](#14-reference--every-make-target)
 
 ---
 
@@ -46,8 +47,8 @@ make pipeline       # train + route + conformal + promote on the host
 `make pipeline` produces the model artifacts the Docker stack will serve:
 - `models/store/*.joblib` (v1) or `models/store_v2/*.joblib` (v2) — per-segment models
 - `models/routing_table.json` — routing decisions
-- `data/conformal_q.json` — conformal intervals
-- `data/processed/features.parquet` — for the dashboard
+- `models/conformal_q.json` — conformal intervals
+- `data/processed/features.parquet` — for the dashboard and the forecast path
 
 Which store the pipeline writes is decided by the `engine` key in
 `configs/pipeline.yaml` — see [Engine switching](#6-engine-switching-v1-legacy--v2-closure).
@@ -64,9 +65,12 @@ Wait ~2 minutes for Airflow's DB migration on first boot, then:
 
 ```bash
 make smoke          # one-screen health check of all 8 services
+make smoke-v2       # host-side smoke test of the v2 feature pipeline
+make smoke-service  # host-side smoke test of the API's Service layer
 ```
 
-If all endpoints return `200`, you're running.
+If all endpoints return `200` and both smoke tests print `PASS`, you're
+running.
 
 ---
 
@@ -89,11 +93,38 @@ make api-info       # routing table + conformal q_hat
 make api-metrics    # /metrics (Prometheus exposition)
 ```
 
-**Getting a full price sheet (host-side, no HTTP):**
+**Getting a full price sheet (Task 1):**
 
 ```bash
-make forecast       # October 2026 price sheet
+# Via HTTP — the /forecast endpoint returns all 36 rows with cross-check
+curl -sS -X POST http://localhost:8000/forecast \
+  -H 'Content-Type: application/json' \
+  -d '{"month":"2026-10-01"}' | python3 -m json.tool | head -40
+
+# Or host-side, no HTTP:
+make forecast
+```
+
+**Evaluating a bulk offer (Task 2):**
+
+```bash
 make offer OFFER=neptune_2026_10
+
+# Or via HTTP — four-way valuation + recommendation engine:
+curl -sS -X POST http://localhost:8000/offer \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "generation": 11, "storage_gb": 128, "customer_type": "B2B",
+    "month": "2026-10-01",
+    "grades": [
+      {"grade": "Grade A", "qty": 100},
+      {"grade": "Grade B", "qty": 300},
+      {"grade": "Grade C", "qty": 600}
+    ],
+    "offer_total_eur": 370000,
+    "cost_total_eur":  312092,
+    "monthly_decay":   0.012
+  }' | python3 -m json.tool
 ```
 
 **Looking at the UIs:**
@@ -103,6 +134,10 @@ make dashboard-open    # → http://localhost:8501
 make mlflow-ui         # → http://localhost:5000
 make grafana-open      # → http://localhost:3000
 ```
+
+The Streamlit dashboard has **10 pages**: Slide Deck, Overview, Data
+Explorer, Features, Models, Predict, Forecast (T1), Offer (T2), Drift,
+Tuning.
 
 **Running tests:**
 
@@ -126,8 +161,8 @@ make down           # stop the stack (keeps volumes)
 |---|---|---|---|
 | Airflow | http://localhost:8080 | admin / admin | DAG orchestration |
 | MLflow | http://localhost:5000 | — | Experiment tracking + model registry |
-| FastAPI | http://localhost:8000 | — | Prediction API (`/docs` for OpenAPI) |
-| Streamlit | http://localhost:8501 | — | 6-page data/model/drift dashboard |
+| FastAPI | http://localhost:8000 | — | Prediction + forecast + offer API (`/docs` for OpenAPI) |
+| Streamlit | http://localhost:8501 | — | 10-page data/model/drift dashboard |
 | Grafana | http://localhost:3000 | admin / admin | Metrics dashboards |
 | Prometheus | http://localhost:9090 | — | Metric scrape + alert evaluation |
 | Pushgateway | http://localhost:9091 | — | Metrics pushed by Airflow |
@@ -145,6 +180,20 @@ make port-check     # confirm each published port is listening
 only covered by the container-status half of the report). `make up` also
 prints the full URL roster when it finishes.
 
+**The API's endpoints:**
+
+| Endpoint | Purpose |
+|---|---|
+| `GET  /health` | liveness + loaded-model + promotion state + legacy-bundle count |
+| `POST /predict` | point + conformal interval for one cell |
+| `POST /predict/batch` | batch variant |
+| `POST /forecast` | Task 1 — full price sheet (36 rows) with cross-check and status |
+| `POST /offer` | Task 2 — four-way valuation + recommendation engine |
+| `GET  /model-info` | routing-table size, model count, q_hat coverage, legacy-bundle list |
+| `GET  /metrics` | Prometheus exposition |
+| `GET  /tuning-status` | tuning checkpoint progress |
+| `GET  /tuning-leaderboard` | MLflow leaderboard of tuning studies |
+
 ---
 
 ## 4. Common tasks
@@ -159,7 +208,8 @@ make recreate-dashboard     # rebuild + restart Streamlit
 ```
 
 Both images `COPY` the source at build time, so cached images won't pick up
-your edits. Plain `make up` uses the cache.
+your edits. Plain `make up` uses the cache. `--force-recreate` alone is
+**not** enough — the image must be rebuilt for source changes to propagate.
 
 ### Rebuild everything
 
@@ -242,6 +292,12 @@ make pipeline-resume     # continue each DAG from its last failed task
 3. Rebuild the API image (`docker compose build --no-cache api`) and restart it
 4. Print a completion report with UI URLs and quick checks
 
+**Important:** the `training` DAG contains **four tasks in order** —
+`train >> route >> evaluate >> promote`. That means a single
+`make pipeline-full` regenerates **both** the routing table and the
+conformal `q_hat`, because `route` runs as a downstream task. There is no
+separate step to run.
+
 `pipeline-resume` runs `scripts/resume_dag.sh` inside the Airflow container
 for each of `ingestion tuning training`, then reloads the API the same way.
 Use this after fixing a failed task instead of re-running the full pipeline.
@@ -252,6 +308,27 @@ Use this after fixing a failed task instead of re-running the full pipeline.
 make pipeline-tune-only     # run the tuning DAG only
 make pipeline-train-only    # run the training DAG only
 ```
+
+### Tuning
+
+The v2 tuning pipeline (`pipelines/tune_v2.py`) writes an incremental
+checkpoint at `data/processed/v2/tuned_params.json`. It also stores a
+**content-addressed fingerprint** of every tuning input (features file,
+`spec.py`, `families.py`, `backtest.py`, `tuning.py`, and key config
+values) at `data/processed/v2/tuned_params.fingerprint.json`.
+
+If any of those inputs change, the whole checkpoint is invalidated
+automatically on the next run — no more stale hyperparameters silently
+surviving a feature-pipeline fix.
+
+```bash
+make tune-status         # show per-combo state (done / failed / cached)
+make tune-force          # clear the checkpoint and retune from scratch
+```
+
+A study is only considered "done" when its result is a non-empty dict of
+params. A **failure** records `None` and is retried on the next run.
+Previous behaviour — caching `None` and never retrying — has been fixed.
 
 ### Tunables
 
@@ -290,7 +367,7 @@ make paths                     # show resolved paths for the active engine
 ```
 engine:        closure
 is_v2:         True
-evidence_csv:  reports/v2/backtest_evidence.csv
+evidence_csv:  data/processed/v2/backtest_evidence.csv
 oos_parquet:   data/processed/v2/backtest_oos.parquet
 model_store:   models/store_v2
 ```
@@ -309,7 +386,69 @@ Override with `ENGINE=` on the command line.
 
 ---
 
-## 7. Airflow operations
+## 7. Feature contract (v2)
+
+Every stage of the pipeline — training, tuning, serving, and the Task 1 /
+Task 2 forecast path — imports its feature list from a single module,
+`src/features/spec.py`. Nothing else declares feature names.
+
+```python
+STATIC_FEATURES      = [age_months, log_launch_price, grade_ord,
+                        storage_gb, ym_idx]
+CATEGORICAL_FEATURES = [generation, customer_type, gen_grade, channel_grade,
+                        gen_storage, gen_customer, storage_appearance,
+                        sale_country, color]
+SEGMENT_FEATURES     = [seg_prev_month_median, seg_roll_3m_median,
+                        seg_roll_6m_median, seg_momentum_3m, seg_slope_6m]
+
+FULL_FEATURES = STATIC + CATEGORICAL + SEGMENT   # 19 features
+```
+
+**Target transform.** `log1p` in, `expm1` out — the same convention across
+the notebook, the pipeline, and the API.
+
+**Guardrail.** `assert_v2(features)` is called at every entry point. Any
+v1-era column (`months_on_market`, `recent_price_30d`, `month_sin`, ...)
+that leaks into a feature list fails loudly at import time rather than
+silently degrading predictions.
+
+**Cold-start fallback.** `add_segment_dynamics` may leave NaN in the
+earliest rows of a segment's history. `fill_level_features` closes that gap
+using a strictly backward-looking hierarchical chain:
+
+```
+exact segment → gen+grade+customer → gen+grade → gen → global
+```
+
+relaxed in stages if needed, with a documented warm-up compromise for the
+very first rows in the dataset. `assert_no_nan` guarantees no NaN reaches
+the models.
+
+**Forecast path.** Task 1 orchestration lives in `src/forecast/`:
+
+| File | Purpose |
+|---|---|
+| `segment_stats.py` | `latest_segment_stats` — inference-time as-of-month segment statistics |
+| `build_rows.py` | `build_forecast_rows` — the October Cartesian grid |
+| `forecast_table.py` | route → predict → conformal → recent cross-check → status |
+
+Task 2 lives in `src/offer/recommender.py` — the four-way valuation and
+`RecommendationConfig`-driven policy engine.
+
+**When retraining is needed.** If you change anything in `src/features/spec.py`
+or any of the feature-engineering modules, the `train_v2.py` step at the end
+of the pipeline runs an alignment check (`_verify_feature_columns`). Any
+bundle that declares a v1-era column raises an exception and the pipeline
+fails before promoting. To pick up a feature change, run:
+
+```bash
+make tune-force          # invalidate the tuning checkpoint
+make pipeline-full       # retrain everything
+```
+
+---
+
+## 8. Airflow operations
 
 ### Listing DAGs and runs
 
@@ -328,12 +467,16 @@ make airflow-task-log DAG=inference_monitoring TASK=run_detection
 make airflow-task-log DAG=ingestion TASK=features
 ```
 
-Prints the path of the latest `attempt=N.log` and its last 50 lines.
+Prints the path of the latest `attempt=N.log` and its last 50 lines. If
+the task ID doesn't match, `make airflow-tasks DAG=<dag>` shows the real
+IDs — they're not always obvious (`features`, `tune`, `train`, `route`,
+`evaluate`, `promote`, `prepare_windows`, `run_detection`, `branch`,
+`trigger_retrain`).
 
 ### Retrying a run
 
 ```bash
-make airflow-clear DAG=training         # clears runs in the 2026-09-25 window, DAG re-runs
+make airflow-clear DAG=training         # clears runs in the 2026-09-25 window
 ```
 
 The clear uses `-s 2026-09-25 -e 2026-09-25` (the demo start date baked into
@@ -355,7 +498,7 @@ make airflow-trigger-all                # ingestion + training + monitoring
 ```bash
 make airflow-pause DAG=training
 make airflow-unpause DAG=training
-make airflow-unpause-all                # unpauses ingestion, training, inference_monitoring
+make airflow-unpause-all
 ```
 
 Pause a DAG if it keeps failing on a cold start and you want to stop the
@@ -374,13 +517,25 @@ make airflow-reload
 **`ingestion`** — scheduled daily at 06:00 UTC
 - `load` → `preprocess` → `features`
 - Reads raw listings, writes `data/processed/features.parquet`
+- The `features` task calls `pipelines.features.run()`, which now runs the
+  cold-start fallback before writing — so the parquet is always NaN-free
 
-**`tuning`** — the v2 closure engine's hyperparameter search. Run by
-`pipeline-full` and `pipeline-tune-only`; skipped by `pipeline-fast`.
+**`tuning`** — the v2 closure engine's hyperparameter search
+- Reads `data/processed/features.parquet`, runs two Optuna studies per
+  (population, channel) — Ridge and CatBoost — with Hyperband pruning
+- Writes `data/processed/v2/tuned_params.json` incrementally (checkpoint)
+- Skipped by `pipeline-fast`
 
 **`training`** — scheduled weekly, also triggered by `inference_monitoring`
 - `train` → `route` → `evaluate` → `promote`
-- Fits per-segment models, sets the `production` alias in MLflow
+- `train` fits per-segment models, writes to `models/store_v2/`, and
+  regenerates `data/processed/v2/backtest_oos.parquet`
+- `route` reads the OOS parquet, regenerates both `models/routing_table.json`
+  and `models/conformal_q.json`
+- `promote` compares the new routing table's MAE to the current one and
+  updates `models/promotion_state.json`
+- Ends with a **feature-alignment check**: any bundle that declares v1-era
+  columns fails the DAG
 
 **`inference_monitoring`** — scheduled every 6 hours
 - `prepare_windows` → `run_detection` → `branch` → `trigger_retrain` | `no_retrain`
@@ -391,7 +546,7 @@ make airflow-reload
 
 ---
 
-## 8. MLflow operations
+## 9. MLflow operations
 
 ### Registered models
 
@@ -420,13 +575,16 @@ make recreate-api
 make mlflow-ui          # prints http://localhost:5000
 ```
 
-- **Experiments** tab — all training runs, sortable by metric
-- **Models** tab — registered models + aliases
-- Individual run pages show params, metrics, and artifacts
+- **Experiments** — `skytek_pricing`, `skytek_pricing_tuning`,
+  `skytek_pricing_v2`; sortable by metric
+- **Models** — registered models + aliases
+- Tuning studies are logged as **parent runs**, one per
+  `(population, channel, family)`, with a **nested run per trial** — the
+  parent holds `best_value` and `best_params.json`
 
 ---
 
-## 9. Drift demo workflow
+## 10. Drift demo workflow
 
 The demo path that exercises monitoring → branch → retrain end to end.
 
@@ -468,20 +626,9 @@ make drift-clear                            # clear last monitoring run
 make drift-disable                          # turn off injection
 ```
 
-### What `drift-fire` calls under the hood
-
-| Step | Underlying target |
-|---|---|
-| Inject | `make drift-demo SCENARIO=$(SCENARIO)` |
-| Clear | `make drift-clear` → `make airflow-clear DAG=inference_monitoring` |
-| Trigger | `make airflow-trigger-monitoring` |
-
-All three use the same `SCENARIO` value, so `make drift-fire SCENARIO=concept_drift`
-propagates cleanly.
-
 ---
 
-## 10. Monitoring stack
+## 11. Monitoring stack
 
 ### Prometheus
 
@@ -507,7 +654,9 @@ Try these queries:
 - `up` — which targets are alive
 - `up{job="api"}` — just the API
 - `drift_severity` — the value pushed by the monitoring DAG
-- `http_request_duration_seconds_bucket` — API latency histogram
+- `skytek_models_loaded` — number of models the API has in memory
+- `skytek_routes` — number of routing-table entries
+- `skytek_q_hat_segments` — number of conformal segments
 
 **Alerts** — http://localhost:9090/alerts
 
@@ -537,15 +686,14 @@ make grafana-open       # prints http://localhost:3000  (admin / admin)
 ```
 
 **Datasource** — Prometheus, provisioned automatically from
-`infrastructure/grafana/provisioning/`. Verify under
-**Connections → Data sources**.
+`infrastructure/grafana/provisioning/`.
 
 **Create a dashboard:**
 
 1. Left menu → **Dashboards → New → New dashboard**
 2. **Add visualization** → pick the Prometheus datasource
 3. Query `up` → Save
-4. Repeat with `drift_severity` for a second panel
+4. Repeat with `skytek_models_loaded` for a second panel
 
 **Import a pre-built dashboard:**
 
@@ -554,7 +702,7 @@ make grafana-open       # prints http://localhost:3000  (admin / admin)
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 ### "Everything is broken"
 
@@ -606,6 +754,136 @@ make airflow-trigger-<dag>
 
 Or just wait — Airflow's retry is a fixed 2 min delay.
 
+### "API container restarting on startup"
+
+The container is crash-looping — check the last traceback:
+
+```bash
+docker compose logs --tail=60 api
+```
+
+Common causes and their messages:
+
+| Message | Cause | Fix |
+|---|---|---|
+| `ModuleNotFoundError: No module named 'src.forecast'` | A new module directory isn't in the image | Create the missing files under `src/forecast/`, then rebuild |
+| `NameError: name 'app' is not defined` | A route was defined outside `create_app()` | Every `@app.get` / `@app.post` must be inside the factory function |
+| `ImportError: cannot import name 'X' from 'src.features.spec'` | A spec symbol is missing | Add it to `src/features/spec.py` |
+| `ValueError: Feature row cannot satisfy bundle: missing [...]` | A bundle in `store_v2/` was trained on a different feature set | Retrain (`make tune-force && make pipeline-full`) |
+
+To verify the app imports cleanly **before** rebuilding:
+
+```bash
+docker compose run --rm --no-deps api python -c \
+  "from src.api.main import app; print('routes:', len(app.routes))"
+```
+
+### "`/forecast` returns 500 with `Feature row cannot satisfy bundle: missing [...]`"
+
+Some bundles in `models/store_v2/` were trained on a schema the API no
+longer builds. This is a legacy-data problem, not a code problem.
+
+Check the state:
+
+```bash
+make api-health
+# → "n_legacy_bundles": 60
+```
+
+The API is synthesising the missing columns as a transitional shim so
+predictions still work, but for full alignment retrain:
+
+```bash
+make tune-force          # invalidate the tuning checkpoint
+make pipeline-full       # retrain with the current v2 feature contract
+```
+
+After retrain, `make api-health` should show `n_legacy_bundles: 0`.
+
+### "`/forecast` returns an empty array or an error about the `month` field"
+
+The `ForecastRequest` schema expects a `date`, not a string:
+
+```bash
+curl -sS -X POST http://localhost:8000/forecast \
+  -H 'Content-Type: application/json' \
+  -d '{"month":"2026-10-01"}'
+```
+
+The ISO date string is fine — FastAPI parses it. If you get a 422, check
+the field name is exactly `month`.
+
+### "The tuning DAG finishes in seconds"
+
+The checkpoint at `data/processed/v2/tuned_params.json` already has entries
+from a prior run. Check per-combo state:
+
+```bash
+make tune-status
+```
+
+If a line shows `ridge=FAILED` or `catboost=FAILED`, the study silently
+failed and — on older versions of `tune_v2.py` — would never be retried
+because `"ridge" in entry` was already True. The corrected script treats
+`None` as "not done" and retries.
+
+To clear the checkpoint and force a full retune:
+
+```bash
+make tune-force
+```
+
+Also worth checking: the fingerprint. If `make tune-status` says
+`fingerprint: MISSING` but `entries: 15`, the checkpoint predates the
+content-addressed guard. Regenerate it with a clean run.
+
+### "Airflow task `features` fails with `NameError`"
+
+A Python symbol is missing from the pipeline module. The traceback will
+point at the exact line:
+
+```bash
+make airflow-task-log DAG=ingestion TASK=features
+```
+
+Recent cases we've seen:
+
+| Error | Cause | Fix |
+|---|---|---|
+| `NameError: name 'SEGMENT_FEATURES' is not defined` | Missing import in `segment_dynamics.py` | `from src.features.spec import SEG_KEYS, SEGMENT_FEATURES` |
+| `KeyError: 'grade'` | A v2 module reads the v1 grade column name | Use `appearance` (v2) — `add_static_features` normalises either, but downstream modules should prefer `appearance` |
+| `AssertionError: forecast rows still contain NaN` | The cold-start fallback didn't run | Confirm `build.py` calls `fill_level_features` + `assert_no_nan` |
+
+Run the step locally for a faster traceback:
+
+```bash
+uv run python -c "
+from src import config, storage
+from src.features.build import build
+df = storage.read_parquet('interim', 'listings.parquet')
+out = build(df, horizon_months=int(config.schema()['time']['horizon_months']))
+print('OK', out.shape)
+"
+```
+
+### "I edited a Python file but the container is still running the old code"
+
+Two commands are not the same:
+
+- `docker compose up -d --force-recreate <service>` recreates the
+  **container** from the **existing image** — file changes are ignored
+- `docker compose build --no-cache <service>` rebuilds the **image**
+
+For the API and dashboard, `src/` is baked in at build time:
+
+```bash
+make recreate-api           # does both: build --no-cache + up --force-recreate
+make recreate-dashboard     # same for Streamlit
+```
+
+The **Airflow** container is different — it bind-mounts `./src` and
+`./pipelines`, so file changes propagate immediately without a rebuild.
+
 ### "`make api-predict` returns `json_invalid`"
 
 The Makefile recipe sends malformed JSON to curl. Check:
@@ -615,13 +893,7 @@ grep -A4 '^api-predict:' Makefile
 ```
 
 The `-d '...'` line must be **one line of JSON with no trailing backslash
-inside the single quotes**. See the working recipe in the Makefile.
-
-### "The `/forecast` endpoint isn't there"
-
-`make api-forecast` will tell you: the HTTP endpoint isn't implemented in
-this build. Use the host-side `make forecast` instead, which runs
-`src.api.cli forecast --month 2026-10`.
+inside the single quotes**.
 
 ### "`PermissionError` in a DAG task"
 
@@ -692,7 +964,7 @@ and evidently inside the project venv.
 
 ---
 
-## 12. Cleanup and reset
+## 13. Cleanup and reset
 
 ### Soft reset (keeps Docker volumes)
 
@@ -727,11 +999,12 @@ make data-reset        # recreate data/ + models/ dir structure (v1 + v2)
 make reports-clean     # empty reports/
 make mlruns-clean      # empty local mlruns/
 make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
+make tune-force        # clear the tuning checkpoint and retune
 ```
 
 ---
 
-## 13. Reference — every make target
+## 14. Reference — every make target
 
 ### Setup
 
@@ -768,6 +1041,8 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 | `make ps` | container status |
 | `make stats` | live resource usage |
 | `make smoke` | health check (containers + endpoints) |
+| `make smoke-v2` | host-side smoke test of the v2 feature pipeline |
+| `make smoke-service` | host-side smoke test of the API's Service layer |
 | `make port-check` | confirm ports are listening |
 | `make dashboard-health` | HTTP 200 check for Streamlit |
 | `make restart` | restart all containers |
@@ -801,6 +1076,8 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 | `make pipeline-resume` | resume each DAG from last failed task |
 | `make pipeline-tune-only` | run tuning DAG only |
 | `make pipeline-train-only` | run training DAG only |
+| `make tune-force` | clear the tuning checkpoint and retune |
+| `make tune-status` | show per-combo tuning state |
 
 ### Verification
 
@@ -849,7 +1126,7 @@ make routing-evidence  # rebuild backtest_evidence.csv from backtest_oos.parquet
 |---|---|
 | `make api-health` | `/health` |
 | `make api-predict` | POST a sample prediction |
-| `make api-forecast` | POST `/forecast` (stub — usually not implemented) |
+| `make api-forecast` | POST `/forecast` |
 | `make api-info` | routing + q_hat |
 | `make api-metrics` | `/metrics` |
 | `make dashboard-open` | print Streamlit URL |
@@ -928,9 +1205,18 @@ When something breaks:
 ```bash
 make ps
 make smoke
+make smoke-service         # fastest signal if the API is the problem
 make logs-api SVC=<the-failing-thing>
 make airflow-task-log DAG=<dag> TASK=<task>
 make pipeline-resume       # resume from last failed task
+```
+
+When a bundle or feature mismatch shows up:
+
+```bash
+make api-health            # look at n_legacy_bundles
+make tune-force            # invalidate stale tuning checkpoint
+make pipeline-full         # retrain with the current v2 feature contract
 ```
 
 Switching engines:

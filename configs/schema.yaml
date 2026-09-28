@@ -1,3 +1,63 @@
+# dataset:
+#   name: skytek_edge
+#   source: data/raw/dataset2026.parquet
+
+# time:
+#   sale_date: sale_date
+#   release_date: release_date
+#   last_observed_month: "2026-08-30"
+#   forecast_month: "2026-10-01"
+#   horizon_months: 2
+
+# target:
+#   name: total_price
+#   transform: log1p
+#   units: EUR
+
+# segment_keys:
+#   - generation
+#   - grade
+#   - storage_gb
+#   - customer_type
+
+# features:
+#   numerical:
+#     - storage_gb
+#     - age_months
+#     - age_at_sale_days
+#   categorical:
+#     - generation
+#     - grade
+#     - customer_type
+#   temporal:
+#     - month_sin
+#     - month_cos
+#     - quarter
+#   rolling:
+#     - recent_price_30d
+#     - recent_volume_30d
+#     - seg_roll_3m_median
+#     - seg_slope_6m
+
+# # Contract enforced by `src/preprocessing/clean.py::_validate_contract` *after*
+# # schema normalisation (i.e. once `appearance` has been renamed to `grade` and
+# # `generation` / `storage_gb` have been parsed out of `product_name`).
+# contract:
+#   required_columns:
+#     - product_name
+#     - sale_date
+#     - release_date
+#     - total_price
+#     - customer_type
+#     - generation
+#     - grade
+#     - storage_gb
+#   non_negative: [total_price, storage_gb]
+#   allowed_values:
+#     grade: ["Grade A", "Grade B", "Grade C"]
+#     customer_type: ["B2B", "B2C"]
+
+
 dataset:
   name: skytek_edge
   source: data/raw/dataset2026.parquet
@@ -11,37 +71,57 @@ time:
 
 target:
   name: total_price
-  transform: log
+  transform: log1p
   units: EUR
 
+# Segment keys used by `src/features/segment_dynamics.py::SEG_KEYS`.
+# Ordinal `grade_ord` is preferred over the string `grade` here because it
+# is the correct key type for group-bys and for CatBoost's categorical
+# handling.
 segment_keys:
   - generation
-  - grade
+  - grade_ord
   - storage_gb
   - customer_type
 
 features:
   numerical:
     - storage_gb
-    - months_on_market
+    - age_months
     - age_at_sale_days
+    - age_months
+    - log_launch_price
+    - ym_idx
+    - trend_idx
   categorical:
     - generation
     - grade
+    - grade_ord
     - customer_type
+    - sale_country
+    - color
+    - gen_grade
+    - channel_grade
+    - gen_storage
+    - gen_customer
+    - storage_appearance
   temporal:
     - month_sin
     - month_cos
+    - dow_sin
+    - dow_cos
     - quarter
   rolling:
-    - recent_price_30d
-    - recent_volume_30d
+    - seg_prev_month_median
     - seg_roll_3m_median
+    - seg_roll_6m_median
+    - seg_momentum_3m
     - seg_slope_6m
 
-# Contract enforced by `src/preprocessing/clean.py::_validate_contract` *after*
-# schema normalisation (i.e. once `appearance` has been renamed to `grade` and
-# `generation` / `storage_gb` have been parsed out of `product_name`).
+# Contract enforced by `src/preprocessing/clean.py::_validate_contract`
+# *after* schema normalisation (i.e. once `appearance` has been renamed to
+# `grade` and `generation` / `storage_gb` have been parsed out of
+# `product_name`).
 contract:
   required_columns:
     - product_name
@@ -52,6 +132,9 @@ contract:
     - generation
     - grade
     - storage_gb
+    - launch_price          # required by add_static_features
+    - sale_country          # required by add_static_features
+    - color                 # required by add_static_features
   non_negative: [total_price, storage_gb]
   allowed_values:
     grade: ["Grade A", "Grade B", "Grade C"]

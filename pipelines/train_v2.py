@@ -7,6 +7,10 @@ Writes to parallel v2 locations so the v1 pipeline keeps working:
     data/processed/v2/backtest_evidence.csv            cell x model roll-up
     data/processed/v2/backtest_evidence_by_model.csv   family roll-up
     data/processed/v2/backtest_oos.parquet             per-row OOS
+
+Feature definitions come from `src.features.spec`, matching the
+skytek_pricing.py notebook exactly. The old `config.schema()["features"]`
+path is no longer used here.
 """
 from __future__ import annotations
 
@@ -20,6 +24,12 @@ import numpy as np
 import pandas as pd
 
 from src import config, paths, storage
+from src.features.spec import (
+    FULL_CATS,
+    FULL_FEATURES,
+    NUMERICAL_FEATURES,
+    assert_v2,
+)
 from src.models.backtest import run_backtest, summarise_backtest
 from src.models.families import build_family_closure
 
@@ -31,12 +41,7 @@ except Exception:
 
 
 def _ensure_experiments():
-    """Idempotently create the three Skytek MLflow experiments.
-
-    Runs at task start so a wiped MLflow DB never breaks the pipeline.
-    Uses get-or-create on *names*, never cached IDs, so it survives any
-    Postgres volume reset.
-    """
+    """Idempotently create the three Skytek MLflow experiments."""
     from mlflow.tracking import MlflowClient
     client = MlflowClient()
     for name in ("skytek_pricing", "skytek_pricing_tuning", "skytek_pricing_v2"):
@@ -96,24 +101,72 @@ def _make_bundle(fam_name, params, sink, smear, n_train, metrics):
     }
 
 
+def _verify_feature_columns(store_dir: Path) -> None:
+    """Post-training sanity: every bundle must declare the v2 features."""
+    problems = []
+    for f in sorted(store_dir.glob("*.joblib")):
+        try:
+            b = joblib.load(f)
+        except Exception as e:
+            problems.append((f.name, f"unreadable: {e}"))
+            continue
+        if not isinstance(b, dict):
+            continue
+        feats = set(b.get("feature_columns") or [])
+        # Target-encoded columns are fine; check the underlying ones
+        feats_non_te = {c for c in feats if not c.endswith("__te")}
+
+        from src.features.spec import V1_FORBIDDEN
+        stray = V1_FORBIDDEN & feats_non_te
+        if stray:
+            problems.append((f.name, f"v1 features: {sorted(stray)}"))
+
+    if problems:
+        print("[train_v2] !!! FEATURE ALIGNMENT CHECK FAILED !!!")
+        for name, why in problems[:20]:
+            print(f"  - {name}: {why}")
+        if len(problems) > 20:
+            print(f"  ... and {len(problems) - 20} more")
+        raise RuntimeError(
+            f"{len(problems)} bundle(s) still contain v1 features. "
+            f"Check src.features.spec and the `build_family_closure` implementation."
+        )
+    print(f"[train_v2] feature alignment check PASSED "
+          f"({len(FULL_FEATURES)} v2 features)")
+
+
 def run() -> None:
+    # ---- 1. feature spec (v2, from shared module) ----------------------
+    features   = list(FULL_FEATURES)      # all 19
+    numerical  = list(NUMERICAL_FEATURES) # 10 for the Ridge path
+    categorical = list(FULL_CATS)         # 9 for CatBoost native
+    assert_v2(features)
+    print(f"[train_v2] feature spec: {len(features)} features "
+          f"({len(numerical)} numerical + {len(categorical)} categorical)")
+
+    # ---- 2. tuned params -----------------------------------------------
     tuned_params = _load_tuned_params()
     if tuned_params:
         print(f"[train_v2] loaded tuned params for {len(tuned_params)} "
               f"(population, channel) combos")
 
+    # ---- 3. training data ----------------------------------------------
     df = storage.read_parquet("processed", "features.parquet")
+
+    # Fail loudly if the parquet is missing any v2 feature
+    missing = [c for c in features if c not in df.columns]
+    if missing:
+        raise RuntimeError(
+            f"features.parquet is missing v2 features: {missing}. "
+            f"Re-run the feature-engineering stage "
+            f"(the notebook's add_static_features + add_segment_dynamics)."
+        )
+
     if "log_price" not in df.columns:
         df = df.copy()
-        df["log_price"] = np.log(df["total_price"].clip(lower=1.0))
+        df["log_price"] = np.log1p(df["total_price"].clip(lower=0.0))
 
-    schema = config.schema()["features"]
-    numerical = (schema.get("numerical", [])
-                 + schema.get("temporal", [])
-                 + schema.get("rolling", []))
-    categorical = schema["categorical"]
-    features = numerical + categorical
-
+    # ---- 4. config -----------------------------------------------------
     pc = config.pipeline()
     bt_cfg = pc["training"]["backtest"]
     populations = pc["training"]["populations"]
@@ -130,7 +183,8 @@ def run() -> None:
         _ensure_experiments()
         mlflow.set_experiment("skytek_pricing_v2")
 
-    print(f"[train_v2] features={len(features)} families={len(closure_families)}")
+    print(f"[train_v2] families={len(closure_families)} "
+          f"populations={len(populations)} channels={len(channels)}")
 
     evidence_rows = []
     oos_frames = []
@@ -160,7 +214,9 @@ def run() -> None:
                     params.update(cb)
 
                 try:
-                    fit_predict_fn = build_family_closure(closure_name, params, features)
+                    fit_predict_fn = build_family_closure(
+                        closure_name, params, features
+                    )
                 except KeyError as e:
                     print(f"[train_v2] {pop_name}/{chan}/{fam_name}: {e}")
                     continue
@@ -206,7 +262,9 @@ def run() -> None:
                     continue
 
                 resid = chan_df["log_price"].values - train_pred_log
-                smear = float(np.mean(np.exp(resid)))
+                # E[price | x] = E[expm1(log1p_price_pred + resid)] ≈ expm1(pred) + mean(expm1(pred + resid)) - expm1(pred)
+                # Cleaner: compute the smearing factor on the additive term of log1p.
+                smear = float(np.mean(np.expm1(train_pred_log + resid)) / max(np.mean(np.expm1(train_pred_log)), 1e-6))
 
                 bundle = _make_bundle(
                     fam_name, params, sink, smear, len(chan_df),
@@ -224,6 +282,8 @@ def run() -> None:
                         mlflow.log_params({
                             "population": pop_name, "channel": chan,
                             "family": fam_name, "closure": closure_name,
+                            "n_features": len(features),
+                            "feature_spec": "v2",
                         })
                         mlflow.log_metrics({
                             "mae":     sm["mean_val_MAE_eur"],
@@ -231,6 +291,7 @@ def run() -> None:
                             "overfit": sm["mean_overfit_gap_pct"],
                         })
 
+    # ---- 5. evidence roll-ups ------------------------------------------
     per_model = pd.DataFrame(evidence_rows)
     per_model.to_csv(out_dir / "backtest_evidence_by_model.csv", index=False)
 
@@ -262,6 +323,9 @@ def run() -> None:
     cell_evidence.to_csv(out_dir / "backtest_evidence.csv", index=False)
     print(f"[train_v2] done: {len(per_model)} model combos, "
           f"{len(cell_evidence):,} cell x model rows")
+
+    # ---- 6. post-training alignment check ------------------------------
+    _verify_feature_columns(STORE_V2)
     print("[train_v2] artifacts under models/store_v2/ and data/processed/v2/")
 
 

@@ -1,9 +1,8 @@
 """Rolling-origin backtest for closure-based model families.
 
 For each monthly origin T: train on all rows with sale_date <= T, hold out
-[T + horizon, T + horizon + 1) months, and score. Targets are log-prices;
-predictions are converted back to EUR with `np.exp` (the target is
-`log(total_price)`, not `log1p`).
+[T + horizon, T + horizon + 1) months, and score. Targets are `log1p(price)`;
+predictions are inverted with `expm1`, matching skytek_pricing.py exactly.
 
 Two entry points:
 
@@ -26,16 +25,16 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error
 
 
 # -------------------------------------------------------------------------
-# Metrics in EUR space (back-transformed from log)
+# Metrics in EUR space (back-transformed from log1p)
 # -------------------------------------------------------------------------
 def metrics(y_true_log: np.ndarray, y_pred_log: np.ndarray) -> dict:
     """MAE / RMSE / MAPE / bias, all in EUR space.
 
-    The log target is `log(total_price)`, so the inverse transform is
-    `np.exp`, not `np.expm1`.
+    The log target is `log1p(total_price)`, so the inverse transform is
+    `np.expm1`.
     """
-    y_true = np.exp(np.asarray(y_true_log, dtype=float))
-    y_pred = np.exp(np.asarray(y_pred_log, dtype=float))
+    y_true = np.expm1(np.asarray(y_true_log, dtype=float))
+    y_pred = np.expm1(np.asarray(y_pred_log, dtype=float))
     err = y_pred - y_true
     return {
         "MAE_eur":  float(mean_absolute_error(y_true, y_pred)),
@@ -95,7 +94,7 @@ def run_backtest(
     df = df.sort_values("sale_date").reset_index(drop=True)
 
     if "log_price" not in df.columns:
-        df["log_price"] = np.log(df["total_price"].clip(lower=1.0))
+        df["log_price"] = np.log1p(df["total_price"].clip(lower=0.0))
 
     origins = get_backtest_origins(df, horizon, min_train_months)
     if not origins:
@@ -150,8 +149,8 @@ def run_backtest(
                 "customer_type", "total_price",
             ]].copy()
             block["origin"] = origin
-            block["y_true"] = np.exp(val_df.log_price.values)
-            block["y_pred"] = np.exp(np.asarray(val_pred_log, dtype=float))
+            block["y_true"] = np.expm1(val_df.log_price.values)
+            block["y_pred"] = np.expm1(np.asarray(val_pred_log, dtype=float))
             preds.append(block)
 
     bt_df = pd.DataFrame(rows)
@@ -159,7 +158,6 @@ def run_backtest(
         pred_df = pd.concat(preds, ignore_index=True) if preds else pd.DataFrame()
         return bt_df, pred_df
     return bt_df, pd.DataFrame()
-
 
 
 # -------------------------------------------------------------------------
@@ -187,7 +185,7 @@ def run_backtest_one_origin(
 
     if "log_price" not in population.columns:
         population = population.copy()
-        population["log_price"] = np.log(population["total_price"].clip(lower=1.0))
+        population["log_price"] = np.log1p(population["total_price"].clip(lower=0.0))
 
     needed = features + ["log_price"]
     train = population[population.sale_date <= origin].dropna(subset=needed)
@@ -203,6 +201,7 @@ def run_backtest_one_origin(
         return None
 
     return metrics(val.log_price.values, val_pred_log)
+
 
 # -------------------------------------------------------------------------
 # Roll-up over origins
